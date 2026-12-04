@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import type { PublicUser } from "@/lib/db";
@@ -16,6 +17,7 @@ type DashReport = {
     outcomes: Record<string, number>;
   };
   byAgent: Array<{
+    agentId: number;
     displayName: string;
     dials: number;
     recovered: number;
@@ -27,7 +29,17 @@ type DashReport = {
   listPerformance: Array<{ status: string; dials: number; recovered: number }>;
 };
 
-function Bar({ value, max, label }: { value: number; max: number; label: string }) {
+function Bar({
+  value,
+  max,
+  label,
+  href,
+}: {
+  value: number;
+  max: number;
+  label: string;
+  href?: string;
+}) {
   const pct = max > 0 ? Math.max((value / max) * 100, value > 0 ? 4 : 0) : 0;
   return (
     <div className="bar-row">
@@ -35,7 +47,15 @@ function Bar({ value, max, label }: { value: number; max: number; label: string 
       <div className="bar-track">
         <div className="bar-fill" style={{ width: `${pct}%` }} />
       </div>
-      <div className="bar-value">{value}</div>
+      <div className="bar-value">
+        {href && value > 0 ? (
+          <Link href={href} title="Show these calls" style={{ textDecoration: "underline" }}>
+            {value}
+          </Link>
+        ) : (
+          value
+        )}
+      </div>
     </div>
   );
 }
@@ -90,6 +110,14 @@ export default function AdminDashboardPage() {
 
   if (!me) return <div className="container muted">Loading…</div>;
 
+  const callsHref = (extra: Record<string, string | number | undefined>) => {
+    const p = new URLSearchParams({ preset });
+    for (const [k, v] of Object.entries(extra)) {
+      if (v !== undefined && v !== "") p.set(k, String(v));
+    }
+    return `/admin/calls?${p.toString()}`;
+  };
+
   const outcomeMax = report
     ? Math.max(1, ...ATTEMPT_OUTCOMES.map((o) => report.team.outcomes[o] || 0))
     : 1;
@@ -103,7 +131,8 @@ export default function AdminDashboardPage() {
           <h1 style={{ marginBottom: "0.25rem" }}>Live dashboard</h1>
           <p className="muted" style={{ margin: 0 }}>
             Keep this tab open. Click <strong>Sync now</strong> to pull the latest agent dials (not
-            auto-streaming).
+            auto-streaming). <strong>Click any number</strong> to see exactly which calls it counts,
+            with the client, phone, address and the agent&apos;s notes.
           </p>
         </div>
         <div className="row" style={{ gap: "0.5rem", alignItems: "end" }}>
@@ -120,7 +149,13 @@ export default function AdminDashboardPage() {
             {loading ? "Syncing…" : "Sync now"}
           </button>
           <a className="btn secondary" href={`/api/admin/reports/export?preset=${encodeURIComponent(preset)}`}>
-            Download CSV
+            Download report CSV
+          </a>
+          <a
+            className="btn secondary"
+            href={`/api/admin/reports/calls?preset=${encodeURIComponent(preset)}&format=csv`}
+          >
+            Download call details
           </a>
         </div>
       </div>
@@ -137,11 +172,23 @@ export default function AdminDashboardPage() {
           <div className="stat-grid">
             <div className="stat">
               <div className="stat-label">Dials</div>
-              <div className="stat-value">{report.team.dials}</div>
+              <div className="stat-value">
+                <Link href={callsHref({})} title="Show every dial">
+                  {report.team.dials}
+                </Link>
+              </div>
             </div>
             <div className="stat">
               <div className="stat-label">Recovered</div>
-              <div className="stat-value accent">{report.team.recovered}</div>
+              <div className="stat-value accent">
+                {report.team.recovered > 0 ? (
+                  <Link href={callsHref({ outcome: "Recovered" })} title="Show recovered calls">
+                    {report.team.recovered}
+                  </Link>
+                ) : (
+                  report.team.recovered
+                )}
+              </div>
             </div>
             <div className="stat">
               <div className="stat-label">Recovery rate</div>
@@ -157,8 +204,22 @@ export default function AdminDashboardPage() {
             <div className="card">
               <h2>Outcomes</h2>
               {ATTEMPT_OUTCOMES.map((o) => (
-                <Bar key={o} label={o} value={report.team.outcomes[o] || 0} max={outcomeMax} />
+                <Bar
+                  key={o}
+                  label={o}
+                  value={report.team.outcomes[o] || 0}
+                  max={outcomeMax}
+                  href={callsHref({ outcome: o })}
+                />
               ))}
+              {(report.team.outcomes.Other || 0) > 0 && (
+                <Bar
+                  label="Other"
+                  value={report.team.outcomes.Other}
+                  max={outcomeMax}
+                  href={callsHref({ outcome: "Other" })}
+                />
+              )}
             </div>
 
             <div className="card">
@@ -167,7 +228,13 @@ export default function AdminDashboardPage() {
                 <p className="muted">No agents with activity or assignments.</p>
               ) : (
                 report.byAgent.slice(0, 12).map((a) => (
-                  <Bar key={a.displayName} label={a.displayName} value={a.dials} max={agentMax} />
+                  <Bar
+                    key={a.agentId}
+                    label={a.displayName}
+                    value={a.dials}
+                    max={agentMax}
+                    href={callsHref({ agentId: a.agentId })}
+                  />
                 ))
               )}
             </div>
@@ -180,8 +247,9 @@ export default function AdminDashboardPage() {
                 .slice(0, 12)
                 .map((a) => (
                   <Bar
-                    key={`rec-${a.displayName}`}
+                    key={`rec-${a.agentId}`}
                     label={a.displayName}
+                    href={callsHref({ agentId: a.agentId, outcome: "Recovered" })}
                     value={a.recovered}
                     max={Math.max(1, ...report.byAgent.map((x) => x.recovered))}
                   />
@@ -194,7 +262,13 @@ export default function AdminDashboardPage() {
                 <p className="muted">No dials in range yet.</p>
               ) : (
                 report.dayHistory.map((d) => (
-                  <Bar key={d.day} label={d.day} value={d.dials} max={dayMax} />
+                  <Bar
+                    key={d.day}
+                    label={d.day}
+                    value={d.dials}
+                    max={dayMax}
+                    href={`/admin/calls?day=${d.day}`}
+                  />
                 ))
               )}
             </div>
@@ -214,7 +288,7 @@ export default function AdminDashboardPage() {
               </thead>
               <tbody>
                 {report.byAgent.map((a) => (
-                  <tr key={a.displayName}>
+                  <tr key={a.agentId}>
                     <td>{a.displayName}</td>
                     <td>
                       {a.assignedStatusNames.length || (a.assignedManualListNames || []).length ? (
@@ -234,8 +308,22 @@ export default function AdminDashboardPage() {
                         <span className="muted">—</span>
                       )}
                     </td>
-                    <td>{a.dials}</td>
-                    <td>{a.recovered}</td>
+                    <td>
+                      {a.dials > 0 ? (
+                        <Link href={callsHref({ agentId: a.agentId })}>{a.dials}</Link>
+                      ) : (
+                        a.dials
+                      )}
+                    </td>
+                    <td>
+                      {a.recovered > 0 ? (
+                        <Link href={callsHref({ agentId: a.agentId, outcome: "Recovered" })}>
+                          {a.recovered}
+                        </Link>
+                      ) : (
+                        a.recovered
+                      )}
+                    </td>
                     <td>{a.dialsPerHour || "—"}</td>
                   </tr>
                 ))}

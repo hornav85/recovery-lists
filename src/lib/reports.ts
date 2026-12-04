@@ -84,6 +84,10 @@ type AttemptJoin = {
   lead_sheet_lead_id: string | null;
   lead_sheet_row_index: number | null;
   lead_is_dnc: number | null;
+  lead_row_id: number | null;
+  lead_appointment_date: string | null;
+  lead_sheet_notes: string | null;
+  source_kind: "sheet" | "additional";
   username: string;
   display_name: string;
 };
@@ -105,6 +109,10 @@ export type CallDetailRow = {
   sheetLeadId: string;
   sheetRowIndex: string;
   leadMarkedDnc: string;
+  leadRowId: number | null;
+  appointmentDate: string;
+  sheetNotes: string;
+  source: "sheet" | "additional";
 };
 
 const REPORT_ATTEMPTS_LIMIT = 50_000;
@@ -120,6 +128,10 @@ const ATTEMPT_SELECT = `SELECT a.id, a.outcome, a.notes, a.created_at, a.agent_u
               l.lead_id AS lead_sheet_lead_id,
               l.sheet_row_index AS lead_sheet_row_index,
               l.is_dnc AS lead_is_dnc,
+              l.id AS lead_row_id,
+              l.appointment_date AS lead_appointment_date,
+              COALESCE(NULLIF(l.notes_followups, ''), l.notes) AS lead_sheet_notes,
+              'sheet' AS source_kind,
               u.username, u.display_name
        FROM call_attempts a
        JOIN users u ON u.id = a.agent_user_id
@@ -213,6 +225,10 @@ async function loadManualAttempts(range: DateRange, agentId?: number | null): Pr
     lead_sheet_lead_id: null,
     lead_sheet_row_index: null,
     lead_is_dnc: 0,
+    lead_row_id: null,
+    lead_appointment_date: null,
+    lead_sheet_notes: null,
+    source_kind: "additional" as const,
     username: row.username,
     display_name: row.display_name,
   }));
@@ -236,7 +252,117 @@ function toCallDetail(a: AttemptJoin): CallDetailRow {
     sheetLeadId: a.lead_sheet_lead_id || "",
     sheetRowIndex: a.lead_sheet_row_index == null ? "" : String(a.lead_sheet_row_index),
     leadMarkedDnc: a.lead_is_dnc ? "yes" : "no",
+    leadRowId: a.lead_row_id ?? null,
+    appointmentDate: a.lead_appointment_date || "",
+    sheetNotes: a.lead_sheet_notes || "",
+    source: a.source_kind,
   };
+}
+
+export type CallFilters = {
+  agentId?: number | null;
+  outcome?: string | null;
+  status?: string | null;
+};
+
+/** Every dial in range with the person's full details, optionally narrowed to one agent / outcome / list. */
+export async function listCallDetails(
+  range: DateRange,
+  filters: CallFilters = {},
+): Promise<CallDetailRow[]> {
+  const agentId = filters.agentId && Number.isFinite(filters.agentId) ? filters.agentId : null;
+  const sheet = await loadAttempts(range, agentId);
+  const manual = await loadManualAttempts(range, agentId);
+  let attempts = [...sheet, ...manual];
+
+  const outcome = (filters.outcome || "").trim();
+  if (outcome) {
+    const known = new Set<string>(ATTEMPT_OUTCOMES);
+    attempts = attempts.filter((a) =>
+      outcome === "Other" ? !known.has(a.outcome) : a.outcome === outcome,
+    );
+  }
+  const status = (filters.status || "").trim();
+  if (status) {
+    attempts = attempts.filter((a) => (a.lead_status || "(unknown)") === status);
+  }
+
+  attempts.sort((a, b) =>
+    a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : b.id - a.id,
+  );
+  return attempts.map(toCallDetail);
+}
+
+export function formatPacific(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: REPORT_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(d);
+}
+
+const CALL_CSV_HEADERS = [
+  "Dialed at (Pacific)",
+  "Agent",
+  "Outcome",
+  "Agent notes",
+  "Client name",
+  "Phone",
+  "Address",
+  "Project",
+  "List status",
+  "Appointment date",
+  "Sheet notes",
+  "Lead marked DNC",
+  "Prospect ID",
+  "Lead ID",
+  "Sheet row",
+  "Source",
+  "Username",
+  "Dialed at (UTC)",
+  "Attempt ID",
+];
+
+function csvEscape(v: unknown): string {
+  const s = v == null ? "" : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function callCsvRow(c: CallDetailRow): string {
+  return [
+    formatPacific(c.dialedAt),
+    c.agentDisplayName,
+    c.outcome,
+    c.notes,
+    c.leadName,
+    c.phone,
+    c.address,
+    c.project,
+    c.listStatus,
+    c.appointmentDate,
+    c.sheetNotes,
+    c.leadMarkedDnc,
+    c.prospectId,
+    c.sheetLeadId,
+    c.sheetRowIndex,
+    c.source === "additional" ? "Additional list" : "Recovery list",
+    c.agentUsername,
+    c.dialedAt,
+    c.attemptId,
+  ]
+    .map(csvEscape)
+    .join(",");
+}
+
+/** Standalone call-details file: one header row, one row per dial, full person info. */
+export function callDetailsToCsv(rows: CallDetailRow[]): string {
+  return [CALL_CSV_HEADERS.map(csvEscape).join(","), ...rows.map(callCsvRow)].join("\n");
 }
 
 export async function buildReports(range: DateRange, agentId?: number | null) {
@@ -493,50 +619,11 @@ export function reportsToCsv(data: Awaited<ReturnType<typeof buildReports>>): st
 
   lines.push("");
   lines.push("Call details (one row per dial)");
-  lines.push(
-    [
-      "Dialed at",
-      "Agent",
-      "Username",
-      "Outcome",
-      "Notes",
-      "Client name",
-      "Phone",
-      "Address",
-      "Project",
-      "List status",
-      "Prospect key",
-      "Prospect ID",
-      "Lead ID",
-      "Sheet row",
-      "Lead marked DNC",
-      "Attempt ID",
-    ].join(","),
+  lines.push(CALL_CSV_HEADERS.map(esc).join(","));
+  const details = [...data.callDetails].sort((a, b) =>
+    a.dialedAt < b.dialedAt ? 1 : a.dialedAt > b.dialedAt ? -1 : b.attemptId - a.attemptId,
   );
-  for (const c of data.callDetails) {
-    lines.push(
-      [
-        c.dialedAt,
-        c.agentDisplayName,
-        c.agentUsername,
-        c.outcome,
-        c.notes,
-        c.leadName,
-        c.phone,
-        c.address,
-        c.project,
-        c.listStatus,
-        c.prospectKey,
-        c.prospectId,
-        c.sheetLeadId,
-        c.sheetRowIndex,
-        c.leadMarkedDnc,
-        c.attemptId,
-      ]
-        .map(esc)
-        .join(","),
-    );
-  }
+  for (const c of details) lines.push(callCsvRow(c));
 
   return lines.join("\n");
 }

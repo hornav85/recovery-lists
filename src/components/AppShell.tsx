@@ -39,6 +39,7 @@ export function AppShell({
             <>
               <Link href="/admin/dashboard">Dashboard</Link>
               <Link href="/admin/reports">Reports</Link>
+              <Link href="/admin/calls">Call log</Link>
               <Link href="/admin/users">Users</Link>
               <Link href="/admin/statuses">Statuses</Link>
               <Link href="/admin/sync">Sync</Link>
