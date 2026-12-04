@@ -166,3 +166,72 @@ export async function PUT(req: Request) {
     throw e;
   }
 }
+
+/** Drop one saved list from one other agent. Does not replace that agent's remaining lists. */
+export async function DELETE(req: Request) {
+  try {
+    await ensureFixtureLeads();
+    const admin = await requireUser("admin");
+    const body = await req.json().catch(() => ({}));
+    const userId = Number(body.userId);
+    const kind = String(body.kind || "");
+    if (!Number.isFinite(userId)) {
+      return NextResponse.json({ error: "userId required" }, { status: 400 });
+    }
+
+    const users = await sql<{ id: number }>(
+      "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL",
+      [userId],
+    );
+    if (!users[0]) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    if (kind === "status") {
+      const statusId = Number(body.statusId);
+      if (!Number.isFinite(statusId)) {
+        return NextResponse.json({ error: "statusId required" }, { status: 400 });
+      }
+      await sql("DELETE FROM agent_assignments WHERE user_id = $1 AND status_id = $2", [
+        userId,
+        statusId,
+      ]);
+    } else if (kind === "attempt") {
+      const bucket = String(body.bucket || "");
+      if (!ATTEMPT_BUCKETS.some((b) => b.id === bucket)) {
+        return NextResponse.json({ error: "bucket required" }, { status: 400 });
+      }
+      await sql("DELETE FROM agent_attempt_assignments WHERE user_id = $1 AND bucket = $2", [
+        userId,
+        bucket,
+      ]);
+    } else if (kind === "manual") {
+      const listId = Number(body.listId);
+      if (!Number.isFinite(listId)) {
+        return NextResponse.json({ error: "listId required" }, { status: 400 });
+      }
+      await sql("DELETE FROM manual_list_assignments WHERE user_id = $1 AND list_id = $2", [
+        userId,
+        listId,
+      ]);
+    } else {
+      return NextResponse.json({ error: "kind required" }, { status: 400 });
+    }
+
+    await saveAssignmentSnapshot(userId, admin.id);
+
+    return NextResponse.json({
+      ok: true,
+      userId,
+      kind,
+      assignmentsByUser: await assignmentsByUserMap(),
+      attemptAssignmentsByUser: await attemptAssignmentsByUserMap(),
+      manualAssignmentsByUser: await manualAssignmentsByUserMap(),
+    });
+  } catch (e) {
+    if (e instanceof AuthError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
+    }
+    throw e;
+  }
+}
