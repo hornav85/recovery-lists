@@ -8,7 +8,8 @@
     "start": "next start -H 127.0.0.1 -p 3000",
     "create-admin": "node scripts/create-admin.mjs",
     "typecheck": "tsc --noEmit",
-    "test:phone": "tsx src/lib/phone.test.ts"
+    "test:phone": "tsx src/lib/phone.test.ts",
+    "test:identity": "tsx src/lib/identity.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.2.17",

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { AuthError, requireUser } from "@/lib/auth";
 import { ensureFixtureLeads, sql } from "@/lib/db";
-import { agentCanAccessLead } from "@/lib/leads";
+import { agentCanAccessLead, loadIdentityGroup, type LeadDb } from "@/lib/leads";
 import { ATTEMPT_OUTCOMES } from "@/lib/statuses";
 import { pacificDayEndUtc, pacificDayStartUtc, pacificYmd } from "@/lib/time";
 
@@ -24,13 +24,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid outcome" }, { status: 400 });
     }
 
-    const lead = (
-      await sql<{ id: number; prospect_key: string }>(
-        "SELECT id, prospect_key FROM leads WHERE id = $1",
-        [leadId],
-      )
-    )[0];
-    if (!lead) return NextResponse.json({ error: "Lead not found" }, { status: 404 });
+    const clicked = (await sql<LeadDb>("SELECT * FROM leads WHERE id = $1", [leadId]))[0];
+    if (!clicked) return NextResponse.json({ error: "Lead not found" }, { status: 404 });
+
+    // Attempts belong to the person, logged on their newest meeting row.
+    const group = await loadIdentityGroup(clicked);
+    const lead = group[0] ?? clicked;
+    const personKeys = [...new Set(group.map((r) => r.prospect_key))];
 
     if (!(await agentCanAccessLead(user, lead.id))) {
       return NextResponse.json({ error: "Not assigned to this lead" }, { status: 403 });
@@ -44,22 +44,22 @@ export async function POST(req: Request) {
     // One outcome per Pacific day per prospect — later saves replace today's row.
     const sameDay = await sql<{ id: number }>(
       `SELECT id FROM call_attempts
-       WHERE prospect_key = $1
+       WHERE prospect_key = ANY($1::text[])
          AND created_at::timestamptz >= $2::timestamptz
          AND created_at::timestamptz < $3::timestamptz
        ORDER BY id DESC`,
-      [lead.prospect_key, dayStart, dayEnd],
+      [personKeys, dayStart, dayEnd],
     );
 
     if (sameDay.length > 0) {
       const keepId = sameDay[0].id;
       await sql(
         `DELETE FROM call_attempts
-         WHERE prospect_key = $1
+         WHERE prospect_key = ANY($1::text[])
            AND id <> $2
            AND created_at::timestamptz >= $3::timestamptz
            AND created_at::timestamptz < $4::timestamptz`,
-        [lead.prospect_key, keepId, dayStart, dayEnd],
+        [personKeys, keepId, dayStart, dayEnd],
       );
       const updated = await sql(
         `UPDATE call_attempts
