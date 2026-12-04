@@ -8,6 +8,64 @@ import type { PublicUser } from "@/lib/db";
 type Status = { id: number; name: string; active: number };
 type AttemptBucket = { id: string; label: string };
 type ManualListOpt = { id: number; name: string };
+type RemoveKind = "status" | "attempt" | "manual";
+
+function AssignmentHolder({
+  displayName,
+  confirming,
+  busy,
+  onRemove,
+  onConfirm,
+  onCancel,
+}: {
+  displayName: string;
+  confirming: boolean;
+  busy: boolean;
+  onRemove: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="row muted"
+      style={{ margin: "0 0 0.15rem 1.65rem", gap: "0.45rem", fontSize: "0.88rem" }}
+    >
+      <span>Already assigned to {displayName}</span>
+      {confirming ? (
+        <>
+          <span>Remove their access?</span>
+          <button
+            type="button"
+            className="btn danger"
+            style={{ padding: "0.15rem 0.5rem", fontSize: "0.78rem" }}
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? "Removing…" : "Confirm"}
+          </button>
+          <button
+            type="button"
+            className="btn secondary"
+            style={{ padding: "0.15rem 0.5rem", fontSize: "0.78rem" }}
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          className="btn secondary"
+          style={{ padding: "0.15rem 0.5rem", fontSize: "0.78rem" }}
+          onClick={onRemove}
+        >
+          Remove
+        </button>
+      )}
+    </div>
+  );
+}
 
 export default function AdminUsersPage() {
   const router = useRouter();
@@ -36,6 +94,8 @@ export default function AdminUsersPage() {
   const [pageError, setPageError] = useState("");
   const [saving, setSaving] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+  const [removingKey, setRemovingKey] = useState<string | null>(null);
 
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -125,6 +185,7 @@ export default function AdminUsersPage() {
     setPageError("");
     setEditId(null);
     setSelectedId(userId);
+    setPendingRemove(null);
     const res = await fetch(`/api/admin/assignments?userId=${userId}`);
     const data = await res.json();
     if (!res.ok) {
@@ -322,6 +383,84 @@ export default function AdminUsersPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function holderKey(kind: RemoveKind, itemId: number | string, userId: number) {
+    return `${kind}:${itemId}:${userId}`;
+  }
+
+  function otherHolders(hasList: (userId: number) => boolean): PublicUser[] {
+    if (selectedId == null) return [];
+    return users
+      .filter((u) => !u.deleted && u.id !== selectedId && hasList(u.id))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }
+
+  function applyRemoveMaps(data: {
+    assignmentsByUser?: Record<string, number[]>;
+    attemptAssignmentsByUser?: Record<string, string[]>;
+    manualAssignmentsByUser?: Record<string, number[]>;
+  }) {
+    if (data.assignmentsByUser) applyAssignmentsMap(data.assignmentsByUser);
+    if (data.attemptAssignmentsByUser) applyAttemptMap(data.attemptAssignmentsByUser);
+    if (data.manualAssignmentsByUser) setManualAssignmentsByUser(data.manualAssignmentsByUser);
+  }
+
+  async function confirmRemove(
+    holder: PublicUser,
+    kind: RemoveKind,
+    itemId: number | string,
+    listLabel: string,
+  ) {
+    const key = holderKey(kind, itemId, holder.id);
+    setRemovingKey(key);
+    setPanelMsg("");
+    setPanelError("");
+    try {
+      const body: Record<string, unknown> = { userId: holder.id, kind };
+      if (kind === "status") body.statusId = itemId;
+      if (kind === "attempt") body.bucket = itemId;
+      if (kind === "manual") body.listId = itemId;
+      const res = await fetch("/api/admin/assignments", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPanelError(data.error || "Could not remove that assignment");
+        return;
+      }
+      applyRemoveMaps(data);
+      setPendingRemove(null);
+      setPanelMsg(`Removed ${listLabel} from ${holder.displayName}.`);
+    } catch {
+      setPanelError("Network error while removing that assignment");
+    } finally {
+      setRemovingKey(null);
+    }
+  }
+
+  function renderHolders(
+    holders: PublicUser[],
+    kind: RemoveKind,
+    itemId: number | string,
+    listLabel: string,
+  ) {
+    return holders.map((holder) => {
+      const key = holderKey(kind, itemId, holder.id);
+      return (
+        <AssignmentHolder
+          key={key}
+          displayName={holder.displayName}
+          confirming={pendingRemove === key}
+          busy={removingKey === key}
+          onRemove={() => setPendingRemove(key)}
+          onConfirm={() => confirmRemove(holder, kind, itemId, listLabel)}
+          onCancel={() => setPendingRemove(null)}
+        />
+      );
+    });
   }
 
   function toggleStatus(id: number) {
@@ -615,29 +754,51 @@ export default function AdminUsersPage() {
           <h3 style={{ margin: "1rem 0 0.5rem", fontSize: "0.95rem" }}>Status lists</h3>
           <div className="stack">
             {statuses.map((s) => (
-              <label key={s.id} className="row" style={{ gap: "0.5rem" }}>
-                <input
-                  type="checkbox"
-                  checked={assigned.includes(s.id)}
-                  onChange={() => toggleStatus(s.id)}
-                />
-                {s.name}
-              </label>
+              <div key={s.id}>
+                <label className="row" style={{ gap: "0.5rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={assigned.includes(s.id)}
+                    onChange={() => toggleStatus(s.id)}
+                  />
+                  {s.name}
+                </label>
+                {renderHolders(
+                  otherHolders((userId) =>
+                    (assignmentsByUser[String(userId)] || []).includes(s.id),
+                  ),
+                  "status",
+                  s.id,
+                  s.name,
+                )}
+              </div>
             ))}
           </div>
           <h3 style={{ margin: "1.25rem 0 0.5rem", fontSize: "0.95rem" }}>Attempt lists</h3>
           <div className="stack">
-            {attemptBuckets.map((b) => (
-              <label key={b.id} className="row" style={{ gap: "0.5rem" }}>
-                <input
-                  type="checkbox"
-                  checked={assignedAttempts.includes(b.id)}
-                  onChange={() => toggleAttempt(b.id)}
-                />
-                {b.label}
-                {b.id === "burned" ? " (6+ dials)" : ""}
-              </label>
-            ))}
+            {attemptBuckets.map((b) => {
+              const label = `${b.label}${b.id === "burned" ? " (6+ dials)" : ""}`;
+              return (
+                <div key={b.id}>
+                  <label className="row" style={{ gap: "0.5rem" }}>
+                    <input
+                      type="checkbox"
+                      checked={assignedAttempts.includes(b.id)}
+                      onChange={() => toggleAttempt(b.id)}
+                    />
+                    {label}
+                  </label>
+                  {renderHolders(
+                    otherHolders((userId) =>
+                      (attemptAssignmentsByUser[String(userId)] || []).includes(b.id),
+                    ),
+                    "attempt",
+                    b.id,
+                    b.label,
+                  )}
+                </div>
+              );
+            })}
           </div>
           <h3 style={{ margin: "1.25rem 0 0.5rem", fontSize: "0.95rem" }}>Additional lists</h3>
           {manualLists.length === 0 ? (
@@ -645,14 +806,24 @@ export default function AdminUsersPage() {
           ) : (
             <div className="stack">
               {manualLists.map((list) => (
-                <label key={list.id} className="row" style={{ gap: "0.5rem" }}>
-                  <input
-                    type="checkbox"
-                    checked={assignedManual.includes(list.id)}
-                    onChange={() => toggleManual(list.id)}
-                  />
-                  {list.name}
-                </label>
+                <div key={list.id}>
+                  <label className="row" style={{ gap: "0.5rem" }}>
+                    <input
+                      type="checkbox"
+                      checked={assignedManual.includes(list.id)}
+                      onChange={() => toggleManual(list.id)}
+                    />
+                    {list.name}
+                  </label>
+                  {renderHolders(
+                    otherHolders((userId) =>
+                      (manualAssignmentsByUser[String(userId)] || []).includes(list.id),
+                    ),
+                    "manual",
+                    list.id,
+                    list.name,
+                  )}
+                </div>
               ))}
             </div>
           )}
