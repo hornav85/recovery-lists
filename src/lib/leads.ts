@@ -7,6 +7,7 @@ import { sql, type PublicUser } from "./db";
 import { ensureStoredPhonesNormalized, normalizePhone } from "./phone";
 import { HIDDEN_OUTCOMES, normalizeStatus } from "./statuses";
 import { activeSortValue } from "./prospect";
+import { groupByIdentity, identityTokens } from "./identity";
 import { pacificYmd } from "./time";
 
 export type LeadDb = {
@@ -59,6 +60,26 @@ export type QueueLead = LeadDb & {
   attempt_bucket: AttemptBucketId;
 };
 
+const PACIFIC_DAY_SQL = `(created_at::timestamptz AT TIME ZONE 'America/Los_Angeles')::date::text`;
+
+type AttemptSummary = { latest: AttemptRow | null; days: Set<string> };
+
+/** Attempts for a set of prospect keys, merged into one person. One Pacific dial day counts once. */
+function summarizeAttempts(
+  keys: string[],
+  latestByKey: Map<string, AttemptRow>,
+  daysByKey: Map<string, Set<string>>,
+): AttemptSummary {
+  let latest: AttemptRow | null = null;
+  const days = new Set<string>();
+  for (const key of keys) {
+    const a = latestByKey.get(key);
+    if (a && (!latest || a.id > latest.id)) latest = a;
+    for (const d of daysByKey.get(key) ?? []) days.add(d);
+  }
+  return { latest, days };
+}
+
 async function latestAttemptByProspect(): Promise<Map<string, AttemptRow>> {
   const rows = await sql<AttemptRow>(
     `SELECT a.* FROM call_attempts a
@@ -69,48 +90,54 @@ async function latestAttemptByProspect(): Promise<Map<string, AttemptRow>> {
   return new Map(rows.map((r) => [r.prospect_key, r]));
 }
 
-/** One dial day (Pacific) counts as one attempt — same-day edits don't inflate the count. */
-async function attemptCountsByProspect(): Promise<Map<string, number>> {
-  const rows = await sql<{ prospect_key: string; c: string | number }>(
-    `SELECT prospect_key,
-            COUNT(DISTINCT (created_at::timestamptz AT TIME ZONE 'America/Los_Angeles')::date) AS c
-     FROM call_attempts
-     GROUP BY prospect_key`,
+async function attemptDaysByProspect(): Promise<Map<string, Set<string>>> {
+  const rows = await sql<{ prospect_key: string; d: string }>(
+    `SELECT DISTINCT prospect_key, ${PACIFIC_DAY_SQL} AS d FROM call_attempts`,
   );
-  return new Map(rows.map((r) => [r.prospect_key, Number(r.c)]));
+  const map = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const set = map.get(r.prospect_key) ?? new Set<string>();
+    set.add(r.d);
+    map.set(r.prospect_key, set);
+  }
+  return map;
 }
 
-export async function attemptCountForProspect(prospectKey: string): Promise<number> {
+export async function attemptCountForKeys(prospectKeys: string[]): Promise<number> {
+  if (prospectKeys.length === 0) return 0;
   const rows = await sql<{ c: string | number }>(
-    `SELECT COUNT(DISTINCT (created_at::timestamptz AT TIME ZONE 'America/Los_Angeles')::date) AS c
+    `SELECT COUNT(DISTINCT ${PACIFIC_DAY_SQL}) AS c
      FROM call_attempts
-     WHERE prospect_key = $1`,
-    [prospectKey],
+     WHERE prospect_key = ANY($1::text[])`,
+    [prospectKeys],
   );
   return Number(rows[0]?.c || 0);
 }
 
-async function buildActiveQueue(leads: LeadDb[]): Promise<QueueLead[]> {
-  const byProspect = new Map<string, LeadDb[]>();
-  for (const lead of leads) {
-    const list = byProspect.get(lead.prospect_key) || [];
-    list.push(lead);
-    byProspect.set(lead.prospect_key, list);
-  }
+export async function attemptCountForProspect(prospectKey: string): Promise<number> {
+  return attemptCountForKeys([prospectKey]);
+}
 
+/**
+ * One queue entry per person (see identity.ts). The newest meeting — Appointment
+ * Date (sheet column AB), else DATE — decides the list; every other row for that
+ * person is history only.
+ */
+async function buildActiveQueue(leads: LeadDb[]): Promise<QueueLead[]> {
+  const groups = groupByIdentity(leads);
   const latestAttempts = await latestAttemptByProspect();
-  const counts = await attemptCountsByProspect();
+  const daysByKey = await attemptDaysByProspect();
   const active: QueueLead[] = [];
 
-  for (const [, group] of byProspect) {
-    group.sort((a, b) => activeSortValue(b) - activeSortValue(a));
+  for (const group of groups) {
     const top = { ...group[0], phone: normalizePhone(group[0].phone) };
-    const attempt = latestAttempts.get(top.prospect_key);
-    if (isHiddenLead(top, attempt)) continue;
-    const attempt_count = counts.get(top.prospect_key) || 0;
+    const keys = [...new Set(group.map((r) => r.prospect_key))];
+    const { latest, days } = summarizeAttempts(keys, latestAttempts, daysByKey);
+    if (isHiddenLead(top, latest ?? undefined)) continue;
+    const attempt_count = days.size;
     active.push({
       ...top,
-      latest_attempt: attempt || null,
+      latest_attempt: latest,
       attempt_count,
       attempt_bucket: bucketForCount(attempt_count),
     });
@@ -147,16 +174,9 @@ export function isHiddenLead(
 /** Cap row scans so public queue/report paths cannot pull unbounded tables. */
 const LEADS_SCAN_LIMIT = 8000;
 
-async function loadNonDncLeads(): Promise<LeadDb[]> {
+async function loadAllLeads(): Promise<LeadDb[]> {
   await ensureStoredPhonesNormalized();
-  return sql<LeadDb>(
-    `SELECT * FROM leads
-     WHERE is_dnc = 0
-       AND (status IS NULL OR UPPER(status) <> 'DNC')
-     ORDER BY id DESC
-     LIMIT $1`,
-    [LEADS_SCAN_LIMIT],
-  );
+  return sql<LeadDb>(`SELECT * FROM leads ORDER BY id DESC LIMIT $1`, [LEADS_SCAN_LIMIT]);
 }
 
 /**
@@ -165,7 +185,7 @@ async function loadNonDncLeads(): Promise<LeadDb[]> {
  * not keep the prospect on Cancelled after a later Sold meeting.
  */
 async function latestMeetingQueue(): Promise<QueueLead[]> {
-  return buildActiveQueue(await loadNonDncLeads());
+  return buildActiveQueue(await loadAllLeads());
 }
 
 /** Active lead rows for a status list, one per prospect (newest meeting). */
@@ -237,25 +257,70 @@ export async function getAssignedAttemptBuckets(
     );
 }
 
+/**
+ * Every sheet row for the same person as `lead` (shared Prospect ID or phone,
+ * followed transitively), newest meeting first.
+ */
+export async function loadIdentityGroup(lead: LeadDb): Promise<LeadDb[]> {
+  const rowsById = new Map<number, LeadDb>([[lead.id, lead]]);
+  const seen = new Set<string>();
+  let frontier: LeadDb[] = [lead];
+
+  for (let round = 0; round < 6 && frontier.length > 0; round++) {
+    const keys = new Set<string>();
+    const pids = new Set<string>();
+    const phones = new Set<string>();
+    const addrs = new Set<string>();
+    for (const row of frontier) {
+      for (const token of identityTokens(row)) {
+        if (seen.has(token)) continue;
+        seen.add(token);
+        const value = token.slice(token.indexOf(":") + 1);
+        if (token.startsWith("pid:")) pids.add(value);
+        else if (token.startsWith("phone:")) phones.add(value);
+        else addrs.add(value);
+      }
+      keys.add(row.prospect_key);
+    }
+    if (pids.size === 0 && phones.size === 0 && addrs.size === 0) break;
+
+    const found = await sql<LeadDb>(
+      `SELECT * FROM leads
+       WHERE LOWER(TRIM(COALESCE(prospect_id, ''))) = ANY($1::text[])
+          OR RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g'), 10) = ANY($2::text[])
+          OR (
+            TRIM(COALESCE(prospect_id, '')) = ''
+            AND LENGTH(REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g')) < 10
+            AND LOWER(REGEXP_REPLACE(TRIM(COALESCE(address, '')), '\\s+', ' ', 'g')) = ANY($3::text[])
+          )`,
+      [[...pids], [...phones], [...addrs]],
+    );
+    frontier = [];
+    for (const row of found) {
+      if (rowsById.has(row.id)) continue;
+      rowsById.set(row.id, row);
+      frontier.push(row);
+    }
+  }
+
+  return groupByIdentity([...rowsById.values()]).find((g) => g.some((r) => r.id === lead.id)) ?? [lead];
+}
+
 export async function getLeadDetail(leadId: number) {
   await ensureStoredPhonesNormalized();
   const leads = await sql<LeadDb>("SELECT * FROM leads WHERE id = $1", [leadId]);
   const lead = leads[0];
   if (!lead) return null;
 
-  const siblings = await sql<LeadDb>(
-    `SELECT * FROM leads WHERE prospect_key = $1`,
-    [lead.prospect_key],
-  );
-  siblings.sort((a, b) => activeSortValue(b) - activeSortValue(a));
+  const siblings = await loadIdentityGroup(lead);
 
   const active = { ...siblings[0], phone: normalizePhone(siblings[0].phone) };
   const history = siblings.slice(1).map((row) => ({ ...row, phone: normalizePhone(row.phone) }));
   // History anchor: older rows display-only; active is newest
 
   const attempts = await sql<AttemptRow>(
-    `SELECT * FROM call_attempts WHERE prospect_key = $1 ORDER BY created_at DESC, id DESC`,
-    [lead.prospect_key],
+    `SELECT * FROM call_attempts WHERE prospect_key = ANY($1::text[]) ORDER BY created_at DESC, id DESC`,
+    [[...new Set(siblings.map((r) => r.prospect_key))]],
   );
 
   const latestAttempt = attempts[0];
@@ -307,11 +372,7 @@ export async function agentCanAccessLead(
   const lead = leads[0];
   if (!lead) return false;
 
-  const siblings = await sql<LeadDb>(
-    `SELECT * FROM leads WHERE prospect_key = $1`,
-    [lead.prospect_key],
-  );
-  siblings.sort((a, b) => activeSortValue(b) - activeSortValue(a));
+  const siblings = await loadIdentityGroup(lead);
   const active = siblings[0] || lead;
 
   const assignedStatuses = await getAssignedStatuses(user.id, user.role);
@@ -326,7 +387,7 @@ export async function agentCanAccessLead(
 
   const buckets = await getAssignedAttemptBuckets(user.id, user.role);
   if (statusNames.length === 0 && buckets.length > 0) {
-    const attemptCount = await attemptCountForProspect(lead.prospect_key);
+    const attemptCount = await attemptCountForKeys([...new Set(siblings.map((r) => r.prospect_key))]);
     const bucket = bucketForCount(attemptCount);
     return buckets.includes(bucket);
   }
