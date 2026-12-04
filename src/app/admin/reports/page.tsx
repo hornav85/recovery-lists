@@ -204,8 +204,9 @@ export default function AdminReportsPage() {
         </div>
         <p className="muted" style={{ marginBottom: 0, marginTop: "0.75rem", fontSize: "0.85rem" }}>
           CSV includes team/agent totals plus a <strong>Call details</strong> section — one row per
-          dial (who was called, which agent, outcome, phone, sheet IDs). Filter that sheet for DNC /
-          Already did project to update the Database.
+          dial with the client name, phone, address, list, appointment date, agent notes and sheet
+          IDs. For just the call list, open the{" "}
+          <a href={`/admin/calls?${query}`}>Call log</a> (filter by outcome or agent, then download).
         </p>
       </div>
 
