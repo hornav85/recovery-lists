@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     const personKeys = [...new Set(group.map((r) => r.prospect_key))];
 
     if (!(await agentCanAccessLead(user, lead.id))) {
-      return NextResponse.json({ error: "Not assigned to this lead" }, { status: 403 });
+      return NextResponse.json({ error: "Prospect not available" }, { status: 403 });
     }
 
     const today = pacificYmd();

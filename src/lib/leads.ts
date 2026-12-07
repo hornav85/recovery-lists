@@ -359,17 +359,28 @@ export async function getAssignedStatuses(userId: number, role: string) {
 }
 
 /**
- * Agents may only open/log leads that appear in their assigned queues
- * (status lists and/or attempt-bucket lists) — same rules as /api/lists.
+ * True when this user may open the prospect page and log an outcome.
  *
- * List membership is the newest meeting by appointment date. Access follows
- * that same row's status, so an older Cancelled row cannot keep a later Sold
- * prospect on the Cancelled list or let a Cancelled-only agent log it.
- *
- * Status assignment covers All attempts. Attempt buckets apply only when the
- * agent has no status lists; they must not AND-gate dialing after 0→1.
+ * Any signed-in agent can open/log any existing recovery lead (inbound calls
+ * to a person on someone else's list). Assigned status/attempt queues still
+ * control which lists appear in the Recovery list tabs — this does not grant
+ * browsing of unassigned queues.
  */
 export async function agentCanAccessLead(
+  user: PublicUser,
+  leadId: number,
+): Promise<boolean> {
+  if (user.role === "admin") return true;
+  if (user.role !== "agent") return false;
+  const leads = await sql<{ id: number }>("SELECT id FROM leads WHERE id = $1", [leadId]);
+  return Boolean(leads[0]);
+}
+
+/**
+ * Whether the lead sits on one of this agent's assigned recovery queues.
+ * Used for UI hints only — logging is allowed via {@link agentCanAccessLead}.
+ */
+export async function agentIsAssignedLead(
   user: PublicUser,
   leadId: number,
 ): Promise<boolean> {
@@ -384,19 +395,14 @@ export async function agentCanAccessLead(
 
   const assignedStatuses = await getAssignedStatuses(user.id, user.role);
   const statusNames = assignedStatuses.map((s) => normalizeStatus(s.name));
-  const statusMatch = statusNames.includes(normalizeStatus(active.status));
-
-  // Status assignment covers All attempts. Attempt buckets only filter the
-  // "By attempts" view — they must not block dialing after 0→1.
-  if (statusMatch) {
-    return true;
-  }
+  if (statusNames.includes(normalizeStatus(active.status))) return true;
 
   const buckets = await getAssignedAttemptBuckets(user.id, user.role);
   if (statusNames.length === 0 && buckets.length > 0) {
-    const attemptCount = await attemptCountForKeys([...new Set(siblings.map((r) => r.prospect_key))]);
-    const bucket = bucketForCount(attemptCount);
-    return buckets.includes(bucket);
+    const attemptCount = await attemptCountForKeys([
+      ...new Set(siblings.map((r) => r.prospect_key)),
+    ]);
+    return buckets.includes(bucketForCount(attemptCount));
   }
 
   return false;

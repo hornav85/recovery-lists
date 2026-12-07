@@ -7,6 +7,7 @@ import { getSessionUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
 import {
   agentCanAccessLead,
+  agentIsAssignedLead,
   getLeadDetail,
   type AttemptRow,
   type LeadDb,
@@ -195,6 +196,7 @@ export default async function LeadPage({
   if (!detail) notFound();
 
   const { active, history, attempts, hidden, isActiveRow } = detail;
+  const assignedToMe = await agentIsAssignedLead(user, active.id);
 
   return (
     <AppShell user={user}>
@@ -206,6 +208,16 @@ export default async function LeadPage({
         Active row is newest by Appointment Date (else DATE). Older sheet rows are display-only
         history for this prospect.
       </p>
+
+      {!assignedToMe && user.role === "agent" ? (
+        <div className="card" style={{ marginBottom: "1rem" }}>
+          <span className="badge">Inbound / search</span>
+          <p className="muted" style={{ marginBottom: 0 }}>
+            This person is not on your assigned lists. You can still log today’s outcome and notes —
+            they save under your name ({user.displayName}).
+          </p>
+        </div>
+      ) : null}
 
       {hidden && (
         <div className="error" style={{ marginBottom: "1rem" }}>
