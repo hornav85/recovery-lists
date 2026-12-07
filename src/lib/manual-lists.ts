@@ -5,6 +5,13 @@ import {
 } from "./attempts";
 import { sql, type PublicUser } from "./db";
 import { fieldMatchesQuery } from "./queue-filters";
+import {
+  loadScrubSets,
+  scrubPhoneKey,
+  scrubReasonForPhone,
+  shouldHideOnAdditionalList,
+  type ScrubSets,
+} from "./scrub";
 import { outcomeHiddenNow } from "./statuses";
 import { pacificYmd } from "./time";
 
@@ -145,7 +152,17 @@ export type ParsedUpload = {
   nameIndex: number;
   phoneIndex: number;
   rows: Array<{ name: string; phone: string; phoneKey: string; fields: Record<string, string> }>;
-  skipped: number;
+  skippedBad: number;
+  skippedInFileDup: number;
+};
+
+export type UploadScrubReport = {
+  imported: number;
+  skippedBad: number;
+  skippedInFileDup: number;
+  removedDnc: number;
+  removedOnRecovery: number;
+  removedOnOtherAdditional: number;
 };
 
 export function parseManualCsv(text: string): ParsedUpload | { error: string } {
@@ -185,18 +202,20 @@ export function parseManualCsv(text: string): ParsedUpload | { error: string } {
 
   const rows: ParsedUpload["rows"] = [];
   const seenPhones = new Set<string>();
-  let skipped = 0;
+  let skippedBad = 0;
+  let skippedInFileDup = 0;
   for (let r = 1; r < grid.length; r++) {
     const cells = grid[r];
     const name = (cells[nameIndex] || "").trim();
     const phone = (cells[phoneIndex] || "").trim();
-    const phoneKey = phoneDigits(phone);
-    if (!name || phoneKey.length < 7) {
-      skipped++;
+    // Match recovery-list identity: last 10 digits, reject placeholders.
+    const phoneKey = scrubPhoneKey(phone);
+    if (!name || !phoneKey) {
+      skippedBad++;
       continue;
     }
     if (seenPhones.has(phoneKey)) {
-      skipped++;
+      skippedInFileDup++;
       continue;
     }
     seenPhones.add(phoneKey);
@@ -207,9 +226,37 @@ export function parseManualCsv(text: string): ParsedUpload | { error: string } {
     rows.push({ name, phone, phoneKey, fields });
   }
   if (rows.length === 0) {
-    return { error: "No rows had both a name and a phone number." };
+    return { error: "No rows had both a name and a usable phone number." };
   }
-  return { columns, nameIndex, phoneIndex, rows, skipped };
+  return { columns, nameIndex, phoneIndex, rows, skippedBad, skippedInFileDup };
+}
+
+/** Drop rows that are DNC, already on recovery, or already on another additional list. */
+export function scrubParsedRows(
+  rows: ParsedUpload["rows"],
+  sets: ScrubSets,
+): { kept: ParsedUpload["rows"]; report: Omit<UploadScrubReport, "imported" | "skippedBad" | "skippedInFileDup"> } {
+  const kept: ParsedUpload["rows"] = [];
+  let removedDnc = 0;
+  let removedOnRecovery = 0;
+  let removedOnOtherAdditional = 0;
+  for (const row of rows) {
+    const reason = scrubReasonForPhone(row.phoneKey, sets);
+    if (reason === "dnc") {
+      removedDnc++;
+      continue;
+    }
+    if (reason === "on_recovery") {
+      removedOnRecovery++;
+      continue;
+    }
+    if (reason === "on_other_additional") {
+      removedOnOtherAdditional++;
+      continue;
+    }
+    kept.push(row);
+  }
+  return { kept, report: { removedDnc, removedOnRecovery, removedOnOtherAdditional } };
 }
 
 function parseFields(raw: string | null): Record<string, string> {
@@ -279,7 +326,14 @@ export async function uploadManualList(input: {
   csv: string;
   replaceId?: number | null;
 }): Promise<
-  | { ok: true; listId: number; name: string; imported: number; skipped: number; replaced: boolean }
+  | {
+      ok: true;
+      listId: number;
+      name: string;
+      imported: number;
+      replaced: boolean;
+      scrub: UploadScrubReport;
+    }
   | { ok: false; error: string; status: number }
 > {
   const name = input.name.trim().replace(/\s+/g, " ");
@@ -310,6 +364,18 @@ export async function uploadManualList(input: {
     if (!target) return { ok: false, error: "That list no longer exists.", status: 404 };
   }
 
+  // Cross-check recovery lists, other additional lists, and every past DNC.
+  const sets = await loadScrubSets(replaceId);
+  const { kept, report } = scrubParsedRows(parsed.rows, sets);
+  if (kept.length === 0) {
+    return {
+      ok: false,
+      error:
+        "Every row was removed: DNC, already on a recovery list, already on another additional list, or a bad/duplicate phone in the file.",
+      status: 400,
+    };
+  }
+
   let listId = replaceId;
   if (!listId) {
     const inserted = await sql<{ id: number }>(
@@ -327,7 +393,7 @@ export async function uploadManualList(input: {
     await sql("DELETE FROM manual_list_rows WHERE list_id = $1", [listId]);
   }
 
-  for (const row of parsed.rows) {
+  for (const row of kept) {
     const inserted = await sql<{ id: number }>(
       `INSERT INTO manual_list_rows (list_id, prospect_key, name, phone, fields_json)
        VALUES ($1, $2, $3, $4, $5)
@@ -346,9 +412,16 @@ export async function uploadManualList(input: {
     ok: true,
     listId,
     name,
-    imported: parsed.rows.length,
-    skipped: parsed.skipped,
+    imported: kept.length,
     replaced: Boolean(replaceId),
+    scrub: {
+      imported: kept.length,
+      skippedBad: parsed.skippedBad,
+      skippedInFileDup: parsed.skippedInFileDup,
+      removedDnc: report.removedDnc,
+      removedOnRecovery: report.removedOnRecovery,
+      removedOnOtherAdditional: report.removedOnOtherAdditional,
+    },
   };
 }
 
@@ -403,11 +476,20 @@ export async function getManualQueue(
     [listId],
   );
   const attempts = await attemptsForList(listId);
+  // Live scrub: DNC anywhere, or currently on a recovery dial queue.
+  const sets = await loadScrubSets(listId);
   const queue: ManualQueueRow[] = [];
   for (const row of rows) {
     const history = attempts.get(row.prospect_key) || [];
     const latest = history[0] || null;
     if (latest && outcomeHiddenNow(latest.outcome, latest.created_at)) continue;
+    const phoneKey =
+      scrubPhoneKey(row.phone) ||
+      scrubPhoneKey(row.prospect_key) ||
+      (row.prospect_key.replace(/\D/g, "").length >= 10
+        ? row.prospect_key.replace(/\D/g, "").slice(-10)
+        : null);
+    if (phoneKey && shouldHideOnAdditionalList(phoneKey, listId, sets)) continue;
     const attempt_count = new Set(
       history.map((attempt) => pacificYmd(new Date(attempt.created_at))),
     ).size;
@@ -483,6 +565,16 @@ export async function getManualRowDetail(rowId: number) {
     [row.list_id, row.prospect_key],
   );
   const latest = attempts[0];
+  const sets = await loadScrubSets(row.list_id);
+  const phoneKey =
+    scrubPhoneKey(row.phone) ||
+    scrubPhoneKey(row.prospect_key) ||
+    (row.prospect_key.replace(/\D/g, "").length >= 10
+      ? row.prospect_key.replace(/\D/g, "").slice(-10)
+      : null);
+  const scrubHidden = phoneKey
+    ? shouldHideOnAdditionalList(phoneKey, row.list_id, sets)
+    : false;
   return {
     list: {
       id: list.id,
@@ -491,7 +583,8 @@ export async function getManualRowDetail(rowId: number) {
     },
     row: toManualRow(row),
     attempts,
-    hidden: Boolean(latest && outcomeHiddenNow(latest.outcome, latest.created_at)),
+    hidden:
+      Boolean(latest && outcomeHiddenNow(latest.outcome, latest.created_at)) || scrubHidden,
   };
 }
 
