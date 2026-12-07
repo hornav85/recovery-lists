@@ -8,6 +8,7 @@ import { ensureStoredPhonesNormalized, normalizePhone } from "./phone";
 import { HIDDEN_OUTCOMES, normalizeStatus } from "./statuses";
 import { activeSortValue } from "./prospect";
 import { groupByIdentity, identityTokens } from "./identity";
+import { loadDncPhones, scrubPhoneKey } from "./scrub";
 import { pacificYmd } from "./time";
 
 export type LeadDb = {
@@ -127,6 +128,8 @@ async function buildActiveQueue(leads: LeadDb[]): Promise<QueueLead[]> {
   const groups = groupByIdentity(leads);
   const latestAttempts = await latestAttemptByProspect();
   const daysByKey = await attemptDaysByProspect();
+  // DNC on an additional list (or any past DNC dial) must hide the person on recovery too.
+  const crossDnc = await loadDncPhones();
   const active: QueueLead[] = [];
 
   for (const group of groups) {
@@ -134,6 +137,8 @@ async function buildActiveQueue(leads: LeadDb[]): Promise<QueueLead[]> {
     const keys = [...new Set(group.map((r) => r.prospect_key))];
     const { latest, days } = summarizeAttempts(keys, latestAttempts, daysByKey);
     if (isHiddenLead(top, latest ?? undefined)) continue;
+    const phoneKey = scrubPhoneKey(top.phone);
+    if (phoneKey && crossDnc.has(phoneKey)) continue;
     const attempt_count = days.size;
     active.push({
       ...top,
@@ -324,7 +329,9 @@ export async function getLeadDetail(leadId: number) {
   );
 
   const latestAttempt = attempts[0];
-  const hidden = isHiddenLead(active, latestAttempt);
+  const phoneKey = scrubPhoneKey(active.phone);
+  const crossDnc = phoneKey ? (await loadDncPhones()).has(phoneKey) : false;
+  const hidden = isHiddenLead(active, latestAttempt) || crossDnc;
 
   return {
     requestedId: leadId,

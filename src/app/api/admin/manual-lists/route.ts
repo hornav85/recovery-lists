@@ -1,7 +1,43 @@
 import { NextResponse } from "next/server";
 import { AuthError, requireUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
-import { deleteManualList, listManualLists, uploadManualList } from "@/lib/manual-lists";
+import {
+  deleteManualList,
+  listManualLists,
+  uploadManualList,
+  type UploadScrubReport,
+} from "@/lib/manual-lists";
+
+function scrubMessage(scrub: UploadScrubReport): string {
+  const parts: string[] = [];
+  if (scrub.removedDnc > 0) {
+    parts.push(
+      `${scrub.removedDnc} DNC`,
+    );
+  }
+  if (scrub.removedOnRecovery > 0) {
+    parts.push(
+      `${scrub.removedOnRecovery} already on a recovery list`,
+    );
+  }
+  if (scrub.removedOnOtherAdditional > 0) {
+    parts.push(
+      `${scrub.removedOnOtherAdditional} already on another additional list`,
+    );
+  }
+  if (scrub.skippedInFileDup > 0) {
+    parts.push(
+      `${scrub.skippedInFileDup} duplicate phone${scrub.skippedInFileDup === 1 ? "" : "s"} in the file`,
+    );
+  }
+  if (scrub.skippedBad > 0) {
+    parts.push(
+      `${scrub.skippedBad} without a name and usable phone`,
+    );
+  }
+  if (parts.length === 0) return "";
+  return ` Removed ${parts.join("; ")}.`;
+}
 
 export async function GET() {
   try {
@@ -40,13 +76,9 @@ export async function POST(req: Request) {
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
-    const skipped =
-      result.skipped > 0
-        ? ` Skipped ${result.skipped} row${result.skipped === 1 ? "" : "s"} without a name and phone, or with a duplicate phone.`
-        : "";
     return NextResponse.json({
       ...result,
-      message: `${result.replaced ? "Replaced" : "Created"} “${result.name}” with ${result.imported} prospect${result.imported === 1 ? "" : "s"}.${skipped}`,
+      message: `${result.replaced ? "Replaced" : "Created"} “${result.name}” with ${result.imported} clean prospect${result.imported === 1 ? "" : "s"} ready to dial.${scrubMessage(result.scrub)}`,
     });
   } catch (e) {
     if (e instanceof AuthError) {

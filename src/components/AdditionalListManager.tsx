@@ -100,9 +100,11 @@ export function AdditionalListManager({ lists }: { lists: ManualListSummary[] })
     <div className="card">
       <h2>Upload a list</h2>
       <p className="muted">
-        Name the list, then upload a CSV. The header row is what agents see. A row needs a name and
-        a phone number; other columns can be anything. This does not go into Sync or the Database
-        sheet.
+        Name the list, then upload a CSV. The app cleans it first: it drops DNC numbers, phones
+        already on a recovery list, phones already on another additional list, and duplicate or
+        bad rows. What remains is a dial-ready list nobody else is working. The header row is what
+        agents see. A row needs a name and a phone number; other columns can be anything. This does
+        not go into Sync or the Database sheet.
       </p>
       {error && <div className="error">{error}</div>}
       {msg && <div className="success">{msg}</div>}
