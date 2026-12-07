@@ -47,10 +47,43 @@ export type ManualRow = {
 };
 
 export type ManualQueueRow = ManualRow & {
+  /**
+   * Completed dial days before today (Pacific). Today's dial does not bump this
+   * until the next Pacific day, so the row stays in the same attempt tab while
+   * agents finish today's work.
+   */
   attempt_count: number;
   attempt_bucket: AttemptBucketId;
+  /** True when an outcome was saved for this prospect on today's Pacific date. */
+  dialedToday: boolean;
   latest_attempt: ManualAttempt | null;
 };
+
+export type ManualTodayCounts = {
+  total: number;
+  dialedToday: number;
+  pendingToday: number;
+};
+
+/** Headers that are outcome/notes from the uploaded CSV — we show live dial data instead. */
+export function isOutcomeNotesColumn(header: string): boolean {
+  const key = header
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return (
+    key === "outcome" ||
+    key === "outcomes" ||
+    key === "notes" ||
+    key === "note" ||
+    key === "outcome notes" ||
+    key === "outcomes notes" ||
+    key === "last outcome" ||
+    key === "last attempt" ||
+    key === "result" ||
+    key === "disposition"
+  );
+}
 
 const NAME_HEADERS = new Set([
   "name",
@@ -478,6 +511,7 @@ export async function getManualQueue(
   const attempts = await attemptsForList(listId);
   // Live scrub: DNC anywhere, or currently on a recovery dial queue.
   const sets = await loadScrubSets(listId);
+  const today = pacificYmd();
   const queue: ManualQueueRow[] = [];
   for (const row of rows) {
     const history = attempts.get(row.prospect_key) || [];
@@ -490,17 +524,25 @@ export async function getManualQueue(
         ? row.prospect_key.replace(/\D/g, "").slice(-10)
         : null);
     if (phoneKey && shouldHideOnAdditionalList(phoneKey, listId, sets)) continue;
-    const attempt_count = new Set(
-      history.map((attempt) => pacificYmd(new Date(attempt.created_at))),
-    ).size;
+    const priorDays = new Set<string>();
+    let dialedToday = false;
+    for (const attempt of history) {
+      const day = pacificYmd(new Date(attempt.created_at));
+      if (day === today) dialedToday = true;
+      else if (day < today) priorDays.add(day);
+    }
+    const attempt_count = priorDays.size;
     queue.push({
       ...toManualRow(row),
       attempt_count,
       attempt_bucket: bucketForCount(attempt_count),
+      dialedToday,
       latest_attempt: latest,
     });
   }
+  // Pending today first so agents know what still needs an outcome.
   queue.sort((a, b) => {
+    if (a.dialedToday !== b.dialedToday) return a.dialedToday ? 1 : -1;
     if (a.attempt_count !== b.attempt_count) return a.attempt_count - b.attempt_count;
     return (a.name || "").localeCompare(b.name || "");
   });
@@ -508,6 +550,18 @@ export async function getManualQueue(
     ? queue.filter((row) => countInBucket(row.attempt_count, attemptBucket))
     : queue;
   return { columns, queue: filtered };
+}
+
+export function todayCountsForQueue(queue: ManualQueueRow[]): ManualTodayCounts {
+  let dialedToday = 0;
+  for (const row of queue) {
+    if (row.dialedToday) dialedToday++;
+  }
+  return {
+    total: queue.length,
+    dialedToday,
+    pendingToday: queue.length - dialedToday,
+  };
 }
 
 export type ManualSearchHit = ManualQueueRow & { listName: string };

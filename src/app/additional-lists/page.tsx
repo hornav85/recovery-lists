@@ -12,10 +12,12 @@ import { getAllVisibleLeads } from "@/lib/leads";
 import {
   getAssignedManualLists,
   getManualQueue,
+  isOutcomeNotesColumn,
   isPhoneColumn,
   listManualLists,
   manualRowMatchesSearch,
   searchVisibleManualRows,
+  todayCountsForQueue,
   type ManualQueueRow,
 } from "@/lib/manual-lists";
 import { filterQueueBySearch } from "@/lib/queue-filters";
@@ -33,6 +35,15 @@ function buildHref(opts: { list?: number; attempts?: string; q?: string; find?: 
 function prospectHref(rowId: number, opts: { list?: number; attempts?: string; q?: string; find?: string }) {
   const q = buildHref(opts).split("?")[1];
   return q ? `/additional-lists/${rowId}?${q}` : `/additional-lists/${rowId}`;
+}
+
+function formatLastOutcome(row: ManualQueueRow): { outcome: string; notes: string } {
+  const latest = row.latest_attempt;
+  if (!latest) return { outcome: "", notes: "" };
+  return {
+    outcome: latest.outcome || "",
+    notes: (latest.notes || "").trim(),
+  };
 }
 
 function QueueTable({
@@ -55,54 +66,103 @@ function QueueTable({
   if (queue.length === 0) {
     return <p className="muted">{empty}</p>;
   }
+
+  const nameColumn =
+    columns.find((column) => {
+      const key = column.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      return (
+        key === "name" ||
+        key === "full name" ||
+        key === "client" ||
+        key === "client name" ||
+        key === "prospect" ||
+        key === "prospect name" ||
+        key === "customer" ||
+        key === "customer name" ||
+        key === "contact" ||
+        key === "contact name"
+      );
+    }) || columns.find((column) => !isPhoneColumn(column) && !isOutcomeNotesColumn(column));
+
+  const phoneColumn = columns.find((column) => isPhoneColumn(column));
+  const extraColumns = columns.filter(
+    (column) =>
+      column !== nameColumn &&
+      column !== phoneColumn &&
+      !isOutcomeNotesColumn(column),
+  );
+
   return (
     <div style={{ overflowX: "auto" }}>
       <table className="table">
         <thead>
           <tr>
-            {columns.map((column) => (
+            <th>Name</th>
+            <th>Phone</th>
+            <th>Outcome</th>
+            <th>Notes</th>
+            <th>Today</th>
+            <th>Attempts</th>
+            {extraColumns.map((column) => (
               <th key={column}>{column}</th>
             ))}
-            <th>Attempts</th>
-            <th>Last attempt</th>
           </tr>
         </thead>
         <tbody>
-          {queue.map((row) => (
-            <tr key={row.id}>
-              {columns.map((column) => {
-                const isName = (row.fields[column] || "") === (row.name || "") && column ===
-                  columns.find((candidate) => (row.fields[candidate] || "") === (row.name || ""));
-                return (
+          {queue.map((row) => {
+            const { outcome, notes } = formatLastOutcome(row);
+            const nameValue = nameColumn
+              ? row.fields[nameColumn] || row.name || "—"
+              : row.name || "—";
+            const phoneValue = phoneColumn
+              ? row.fields[phoneColumn] || row.phone
+              : row.phone;
+            return (
+              <tr key={row.id}>
+                <td>
+                  <Link href={prospectHref(row.id, { list: listId, attempts, q, find })}>
+                    {nameValue}
+                  </Link>
+                </td>
+                <td>
+                  <PhoneLink phone={phoneValue} />
+                </td>
+                <td>
+                  {outcome ? (
+                    <span className="badge">{outcome}</span>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+                <td style={{ whiteSpace: "pre-wrap", maxWidth: "18rem" }}>
+                  {notes || <span className="muted">—</span>}
+                </td>
+                <td>
+                  {row.dialedToday ? (
+                    <span className="badge">Dialed</span>
+                  ) : (
+                    <span className="badge warn">Pending</span>
+                  )}
+                </td>
+                <td>
+                  {row.attempt_count >= 6 ? (
+                    <span className="badge warn">{row.attempt_count} · burned</span>
+                  ) : (
+                    <span className="badge">{row.attempt_count}</span>
+                  )}
+                </td>
+                {extraColumns.map((column) => (
                   <td key={column}>
                     {isPhoneColumn(column) ? (
                       <PhoneLink phone={row.fields[column] || row.phone} />
-                    ) : isName ? (
-                      <Link href={prospectHref(row.id, { list: listId, attempts, q, find })}>
-                        {row.fields[column] || "—"}
-                      </Link>
                     ) : (
                       row.fields[column] || "—"
                     )}
                   </td>
-                );
-              })}
-              <td>
-                {row.attempt_count >= 6 ? (
-                  <span className="badge warn">{row.attempt_count} · burned</span>
-                ) : (
-                  <span className="badge">{row.attempt_count}</span>
-                )}
-              </td>
-              <td>
-                {row.latest_attempt ? (
-                  <span className="badge">{row.latest_attempt.outcome}</span>
-                ) : (
-                  <span className="muted">—</span>
-                )}
-              </td>
-            </tr>
-          ))}
+                ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -141,13 +201,16 @@ export default async function AdditionalListsPage({
   const filtered = searchQuery
     ? inBucket.filter((row) => manualRowMatchesSearch(row, searchQuery))
     : inBucket;
+  const todayAll = todayCountsForQueue(full.queue);
+  const todayView = todayCountsForQueue(filtered);
 
   return (
     <AppShell user={user}>
       <h1>Additional lists</h1>
       <p className="muted">
-        Separate from the Database sync. Each uploaded file is its own list, with the same attempt
-        counts, notes, and callback outcome.
+        Separate from the Database sync. Each uploaded file is its own list. Log an outcome and the
+        prospect stays on this list for the rest of today with that result shown. Attempt tabs move
+        up the next Pacific day.
       </p>
 
       {user.role === "admin" ? (
@@ -260,6 +323,26 @@ export default async function AdditionalListsPage({
                 </Link>
               ))}
             </div>
+
+            <div className="card" style={{ marginBottom: "0.85rem" }}>
+              <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Today on {active.name}</h2>
+              <p className="muted" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
+                Resets each Pacific midnight. Pending = no outcome saved today. Dialed = outcome
+                already logged today. Attempt tabs (0, 1, 2…) update the next day.
+              </p>
+              <div className="row" style={{ flexWrap: "wrap", gap: "0.65rem" }}>
+                <span className="badge warn">Pending today · {todayAll.pendingToday}</span>
+                <span className="badge">Dialed today · {todayAll.dialedToday}</span>
+                <span className="badge">On this list · {todayAll.total}</span>
+                {attemptFilter ? (
+                  <span className="muted" style={{ fontSize: "0.9rem" }}>
+                    This tab: {todayView.pendingToday} pending · {todayView.dialedToday} dialed ·{" "}
+                    {todayView.total} shown
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
             <div className="tabs">
               <Link
                 href={buildHref({
