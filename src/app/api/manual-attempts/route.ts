@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     )[0];
     if (!row) return NextResponse.json({ error: "Prospect not found" }, { status: 404 });
     if (!(await agentCanAccessManualRow(user, row.id))) {
-      return NextResponse.json({ error: "Not assigned to this list" }, { status: 403 });
+      return NextResponse.json({ error: "Prospect not available" }, { status: 403 });
     }
 
     const today = pacificYmd();

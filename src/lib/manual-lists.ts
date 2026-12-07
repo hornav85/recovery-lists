@@ -642,7 +642,21 @@ export async function getManualRowDetail(rowId: number) {
   };
 }
 
+/**
+ * Any signed-in agent may open a prospect and log an inbound outcome, even when
+ * the additional list is not assigned to them. List tabs stay assignment-gated.
+ */
 export async function agentCanAccessManualRow(user: PublicUser, rowId: number): Promise<boolean> {
+  if (user.role === "admin") return true;
+  if (user.role !== "agent") return false;
+  const rows = await sql<{ id: number }>("SELECT id FROM manual_list_rows WHERE id = $1", [rowId]);
+  return Boolean(rows[0]);
+}
+
+export async function agentIsAssignedManualRow(
+  user: PublicUser,
+  rowId: number,
+): Promise<boolean> {
   if (user.role === "admin") return true;
   const rows = await sql<{ list_id: number }>(
     "SELECT list_id FROM manual_list_rows WHERE id = $1",

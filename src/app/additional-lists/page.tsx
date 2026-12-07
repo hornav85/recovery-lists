@@ -184,7 +184,8 @@ export default async function AdditionalListsPage({
   const active = lists.find((list) => list.id === requested) || lists[0] || null;
   const attemptFilter = parseAttemptBucket(sp.attempts);
   const searchQuery = user.role === "admin" ? (sp.q || "").trim() : "";
-  const findQuery = user.role === "admin" ? (sp.find || "").trim() : "";
+  // Everyone can search all lists (find) for inbound calls off their assignment.
+  const findQuery = (sp.find || "").trim();
   const full = active ? await getManualQueue(active.id) : { columns: [], queue: [] };
   const recoveryMatches = findQuery
     ? filterQueueBySearch(await getAllVisibleLeads(), findQuery)
@@ -213,88 +214,85 @@ export default async function AdditionalListsPage({
         up the next Pacific day.
       </p>
 
-      {user.role === "admin" ? (
-        <>
-          <AdminLeadSearch
-            hrefBase="/additional-lists"
-            query={findQuery}
-            paramName="find"
-            label="Search all lists"
-            placeholder="Name, phone, or any lead field"
-            baseParams={{
-              list: active ? String(active.id) : undefined,
-              attempts: attemptFilter || undefined,
-              q: searchQuery || undefined,
-            }}
-          />
-          {findQuery ? (
-            <div className="card">
-              <h2>
-                All lists{" "}
-                <span className="muted" style={{ fontWeight: 400 }}>
-                  ({recoveryMatches.length + additionalMatches.length})
-                </span>
-              </h2>
-              <p className="muted" style={{ marginTop: 0 }}>
-                Matches for “{findQuery}” in every recovery list and additional list.
-              </p>
-              {recoveryMatches.length === 0 && additionalMatches.length === 0 ? (
-                <p className="muted">No leads match in any list.</p>
-              ) : (
-                <>
-                  {recoveryMatches.length > 0 ? (
-                    <div style={{ overflowX: "auto" }}>
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>List</th>
-                            <th>Name</th>
-                            <th>Phone</th>
-                            <th>Attempts</th>
-                            <th>Last attempt</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {recoveryMatches.map((lead) => (
-                            <tr key={`r-${lead.id}`}>
-                              <td>
-                                <span className="badge">{lead.status || "—"}</span>
-                              </td>
-                              <td>
-                                <Link
-                                  href={`/leads/${lead.id}?${new URLSearchParams({
-                                    ...(lead.status ? { status: lead.status } : {}),
-                                    find: findQuery,
-                                  }).toString()}`}
-                                >
-                                  {lead.name || "—"}
-                                </Link>
-                              </td>
-                              <td>
-                                <PhoneLink phone={lead.phone} />
-                              </td>
-                              <td>{lead.attempt_count}</td>
-                              <td>
-                                {lead.latest_attempt ? (
-                                  <span className="badge">{lead.latest_attempt.outcome}</span>
-                                ) : (
-                                  <span className="muted">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : null}
-                  <AdditionalSearchHits hits={additionalMatches} find={findQuery} q={searchQuery} />
-                </>
-              )}
-            </div>
-          ) : null}
-          <AdditionalListManager lists={await listManualLists()} />
-        </>
+      <AdminLeadSearch
+        hrefBase="/additional-lists"
+        query={findQuery}
+        paramName="find"
+        label="Find a person (all lists)"
+        placeholder="Name, phone, or any lead field — for inbound calls too"
+        baseParams={{
+          list: active ? String(active.id) : undefined,
+          attempts: attemptFilter || undefined,
+          q: searchQuery || undefined,
+        }}
+      />
+      {findQuery ? (
+        <div className="card">
+          <h2>
+            All lists{" "}
+            <span className="muted" style={{ fontWeight: 400 }}>
+              ({recoveryMatches.length + additionalMatches.length})
+            </span>
+          </h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Matches for “{findQuery}” in every recovery list and additional list. Open the person
+            and log the outcome under your name, even if the list is not assigned to you.
+          </p>
+          {recoveryMatches.length === 0 && additionalMatches.length === 0 ? (
+            <p className="muted">No leads match in any list.</p>
+          ) : (
+            <>
+              {recoveryMatches.length > 0 ? (
+                <div style={{ overflowX: "auto" }}>
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>List</th>
+                        <th>Name</th>
+                        <th>Phone</th>
+                        <th>Attempts</th>
+                        <th>Last attempt</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recoveryMatches.map((lead) => (
+                        <tr key={`r-${lead.id}`}>
+                          <td>
+                            <span className="badge">{lead.status || "—"}</span>
+                          </td>
+                          <td>
+                            <Link
+                              href={`/leads/${lead.id}?${new URLSearchParams({
+                                ...(lead.status ? { status: lead.status } : {}),
+                                find: findQuery,
+                              }).toString()}`}
+                            >
+                              {lead.name || "—"}
+                            </Link>
+                          </td>
+                          <td>
+                            <PhoneLink phone={lead.phone} />
+                          </td>
+                          <td>{lead.attempt_count}</td>
+                          <td>
+                            {lead.latest_attempt ? (
+                              <span className="badge">{lead.latest_attempt.outcome}</span>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              <AdditionalSearchHits hits={additionalMatches} find={findQuery} q={searchQuery} />
+            </>
+          )}
+        </div>
       ) : null}
+      {user.role === "admin" ? <AdditionalListManager lists={await listManualLists()} /> : null}
 
       {lists.length === 0 ? (
         <div className="card">

@@ -5,7 +5,12 @@ import { AttemptForm } from "@/components/AttemptForm";
 import { PhoneLink } from "@/components/PhoneLink";
 import { getSessionUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
-import { agentCanAccessManualRow, getManualRowDetail, isPhoneColumn } from "@/lib/manual-lists";
+import {
+  agentCanAccessManualRow,
+  agentIsAssignedManualRow,
+  getManualRowDetail,
+  isPhoneColumn,
+} from "@/lib/manual-lists";
 
 export default async function AdditionalListProspectPage({
   params,
@@ -27,6 +32,7 @@ export default async function AdditionalListProspectPage({
   const detail = await getManualRowDetail(rowId);
   if (!detail) notFound();
   const { list, row, attempts, hidden } = detail;
+  const assignedToMe = await agentIsAssignedManualRow(user, row.id);
   const noteAttempts = attempts.filter((attempt) => (attempt.notes || "").trim());
   const back = new URLSearchParams();
   back.set("list", sp.list || String(list.id));
@@ -45,6 +51,16 @@ export default async function AdditionalListProspectPage({
         Additional list <strong>{list.name}</strong>. This prospect is not part of the Database
         sync.
       </p>
+
+      {!assignedToMe && user.role === "agent" ? (
+        <div className="card" style={{ marginBottom: "1rem" }}>
+          <span className="badge">Inbound / search</span>
+          <p className="muted" style={{ marginBottom: 0 }}>
+            This list is not assigned to you. You can still log today’s outcome and notes — they
+            save under your name ({user.displayName}).
+          </p>
+        </div>
+      ) : null}
 
       {hidden && (
         <div className="error" style={{ marginBottom: "1rem" }}>

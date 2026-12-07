@@ -138,8 +138,10 @@ export default async function ListsPage({
   const sort = parseQueueSort(sp.sort);
   const fromYmd = sp.from && /^\d{4}-\d{2}-\d{2}$/.test(sp.from) ? sp.from : "";
   const toYmd = sp.to && /^\d{4}-\d{2}-\d{2}$/.test(sp.to) ? sp.to : "";
+  // Admins can filter the open list (q). Everyone can search all lists (find)
+  // so agents can log inbound calls for people not on their assigned queues.
   const searchQuery = user.role === "admin" ? (sp.q || "").trim() : "";
-  const findQuery = user.role === "admin" ? (sp.find || "").trim() : "";
+  const findQuery = (sp.find || "").trim();
   const allMatches = findQuery
     ? filterQueueBySearch(await getAllVisibleLeads(), findQuery)
     : [];
@@ -188,60 +190,57 @@ export default async function ListsPage({
   return (
     <AppShell user={user}>
       <h1>Recovery lists</h1>
-      {user.role === "admin" ? (
-        <>
-          <AdminLeadSearch
-            query={findQuery}
-            paramName="find"
-            label="Search all lists"
-            placeholder="Name, phone, or any lead field"
-            baseParams={{
-              view: view === "attempts" ? "attempts" : undefined,
-              status: view === "status" ? activeStatus || undefined : undefined,
-              attempts: activeAttemptBucket || undefined,
-              sort: sort !== "attempts" ? sort : undefined,
-              from: fromYmd || undefined,
-              to: toYmd || undefined,
-              q: searchQuery || undefined,
-            }}
-          />
-          {findQuery ? (
-            <div className="card">
-              <h2>
-                All lists{" "}
-                <span className="muted" style={{ fontWeight: 400 }}>
-                  ({allMatches.length + additionalMatches.length})
-                </span>
-              </h2>
-              <p className="muted" style={{ marginTop: 0 }}>
-                Matches for “{findQuery}” in every recovery list and additional list.
-              </p>
-              {allMatches.length === 0 && additionalMatches.length === 0 ? (
-                <p className="muted">No leads match in any list.</p>
-              ) : (
-                <>
-                  {allMatches.length > 0 ? (
-                    <QueueTable
-                      queue={allMatches}
-                      showList
-                      returnQuery={listViewSearch({
-                        view: view === "attempts" ? "attempts" : undefined,
-                        status: view === "status" ? activeStatus || undefined : undefined,
-                        attempts: activeAttemptBucket || undefined,
-                        sort,
-                        from: fromYmd || undefined,
-                        to: toYmd || undefined,
-                        q: searchQuery || undefined,
-                        find: findQuery || undefined,
-                      })}
-                    />
-                  ) : null}
-                  <AdditionalSearchHits hits={additionalMatches} find={findQuery} />
-                </>
-              )}
-            </div>
-          ) : null}
-        </>
+      <AdminLeadSearch
+        query={findQuery}
+        paramName="find"
+        label="Find a person (all lists)"
+        placeholder="Name, phone, or any lead field — for inbound calls too"
+        baseParams={{
+          view: view === "attempts" ? "attempts" : undefined,
+          status: view === "status" ? activeStatus || undefined : undefined,
+          attempts: activeAttemptBucket || undefined,
+          sort: sort !== "attempts" ? sort : undefined,
+          from: fromYmd || undefined,
+          to: toYmd || undefined,
+          q: searchQuery || undefined,
+        }}
+      />
+      {findQuery ? (
+        <div className="card">
+          <h2>
+            All lists{" "}
+            <span className="muted" style={{ fontWeight: 400 }}>
+              ({allMatches.length + additionalMatches.length})
+            </span>
+          </h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Matches for “{findQuery}” in every recovery list and additional list. Open the person
+            and log the outcome under your name, even if the list is not assigned to you.
+          </p>
+          {allMatches.length === 0 && additionalMatches.length === 0 ? (
+            <p className="muted">No leads match in any list.</p>
+          ) : (
+            <>
+              {allMatches.length > 0 ? (
+                <QueueTable
+                  queue={allMatches}
+                  showList
+                  returnQuery={listViewSearch({
+                    view: view === "attempts" ? "attempts" : undefined,
+                    status: view === "status" ? activeStatus || undefined : undefined,
+                    attempts: activeAttemptBucket || undefined,
+                    sort,
+                    from: fromYmd || undefined,
+                    to: toYmd || undefined,
+                    q: searchQuery || undefined,
+                    find: findQuery || undefined,
+                  })}
+                />
+              ) : null}
+              <AdditionalSearchHits hits={additionalMatches} find={findQuery} />
+            </>
+          )}
+        </div>
       ) : null}
       <p className="muted">
         Status lists use each prospect&apos;s <strong>latest appointment</strong> only. An older
