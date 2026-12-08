@@ -47,11 +47,7 @@ export type ManualRow = {
 };
 
 export type ManualQueueRow = ManualRow & {
-  /**
-   * Completed dial days before today (Pacific). Today's dial does not bump this
-   * until the next Pacific day, so the row stays in the same attempt tab while
-   * agents finish today's work.
-   */
+  /** Number of submitted outcomes for this prospect (each save counts as one attempt). */
   attempt_count: number;
   attempt_bucket: AttemptBucketId;
   /** True when an outcome was saved for this prospect on today's Pacific date. */
@@ -524,14 +520,11 @@ export async function getManualQueue(
         ? row.prospect_key.replace(/\D/g, "").slice(-10)
         : null);
     if (phoneKey && shouldHideOnAdditionalList(phoneKey, listId, sets)) continue;
-    const priorDays = new Set<string>();
-    let dialedToday = false;
-    for (const attempt of history) {
-      const day = pacificYmd(new Date(attempt.created_at));
-      if (day === today) dialedToday = true;
-      else if (day < today) priorDays.add(day);
-    }
-    const attempt_count = priorDays.size;
+    const dialedToday = history.some(
+      (attempt) => pacificYmd(new Date(attempt.created_at)) === today,
+    );
+    // Each submitted outcome counts — same-day redials are separate attempts.
+    const attempt_count = history.length;
     queue.push({
       ...toManualRow(row),
       attempt_count,
