@@ -11,6 +11,7 @@ import {
   getManualRowDetail,
   isPhoneColumn,
 } from "@/lib/manual-lists";
+import { formatPacific } from "@/lib/reports";
 
 export default async function AdditionalListProspectPage({
   params,
@@ -94,10 +95,14 @@ export default async function AdditionalListProspectPage({
           ) : (
             <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
               {noteAttempts.map((attempt) => (
-                <li key={attempt.id} style={{ marginBottom: "0.45rem" }}>
-                  <span className="muted" style={{ fontSize: "0.85rem" }}>
-                    {attempt.created_at} · {attempt.agent_display_name} · {attempt.outcome}
-                  </span>
+                <li key={attempt.id} style={{ marginBottom: "0.65rem" }}>
+                  <div style={{ marginBottom: "0.2rem" }}>
+                    <span className="badge">Agent note</span>{" "}
+                    <span className="muted" style={{ fontSize: "0.85rem" }}>
+                      {attempt.agent_display_name} · {formatPacific(attempt.created_at)} ·{" "}
+                      {attempt.outcome}
+                    </span>
+                  </div>
                   <div style={{ whiteSpace: "pre-wrap" }}>{attempt.notes}</div>
                 </li>
               ))}
