@@ -1,5 +1,40 @@
 import type { LeadRow } from "./columns";
 
+/** Empty / placeholder sheet values (formula shells, dashes, N/A). */
+export function isBlankLeadField(raw: string | null | undefined): boolean {
+  const t = (raw ?? "").trim().toLowerCase();
+  return (
+    !t ||
+    t === "-" ||
+    t === "—" ||
+    t === "–" ||
+    t === "n/a" ||
+    t === "na" ||
+    t === "#n/a" ||
+    t === "null" ||
+    t === "none" ||
+    t === "tbd"
+  );
+}
+
+/**
+ * Real dialable lead: name, phone, and address must all be present.
+ * Status-only formula rows (WC - Pending with blank person fields) are skipped.
+ */
+export function hasRealLeadInfo(row: {
+  name?: string | null;
+  phone?: string | null;
+  cell?: string | null;
+  address?: string | null;
+}): boolean {
+  const phone = row.phone ?? row.cell;
+  return (
+    !isBlankLeadField(row.name) &&
+    !isBlankLeadField(phone) &&
+    !isBlankLeadField(row.address)
+  );
+}
+
 /** Cluster key: Prospect ID, else phone (digits), else address core. */
 export function prospectKey(row: Pick<LeadRow, "prospectId" | "cell" | "address">): string {
   const pid = (row.prospectId || "").trim();

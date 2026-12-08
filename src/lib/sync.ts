@@ -4,7 +4,7 @@ import { sql } from "./db";
 import { FIXTURE_DATABASE_CSV, FIXTURE_DNC_CSV } from "./fixture-data";
 import { normalizeStatus } from "./statuses";
 import { ensureStoredPhonesNormalized, normalizePhone } from "./phone";
-import { prospectKey } from "./prospect";
+import { hasRealLeadInfo, prospectKey } from "./prospect";
 
 export type SyncResult = {
   mode: "google" | "apps-script" | "fixture" | "csv";
@@ -222,7 +222,13 @@ async function upsertLeads(leads: LeadRow[], dncKeys: Set<string>) {
 
   let upserted = 0;
   let dncMarked = 0;
+  let skippedEmpty = 0;
   for (const row of leads) {
+    // Formula-only rows (status filled, no name/phone/address) stay out of the app.
+    if (!hasRealLeadInfo({ name: row.name, cell: row.cell, address: row.address })) {
+      skippedEmpty++;
+      continue;
+    }
     const key = prospectKey(row);
     const status = normalizeStatus(row.status || row.statusLower);
     const phoneDigits = (row.cell || "").replace(/\D/g, "");
@@ -267,7 +273,25 @@ async function upsertLeads(leads: LeadRow[], dncKeys: Set<string>) {
     ]);
     upserted++;
   }
-  return { upserted, dncMarked };
+
+  // Drop previously synced formula shells that still have no person fields.
+  await sql(
+    `DELETE FROM leads
+     WHERE (
+       TRIM(COALESCE(name, '')) = ''
+       OR LOWER(TRIM(COALESCE(name, ''))) IN ('-', '—', '–', 'n/a', 'na', '#n/a', 'null', 'none', 'tbd')
+     )
+     OR (
+       TRIM(COALESCE(phone, '')) = ''
+       OR LOWER(TRIM(COALESCE(phone, ''))) IN ('-', '—', '–', 'n/a', 'na', '#n/a', 'null', 'none', 'tbd')
+     )
+     OR (
+       TRIM(COALESCE(address, '')) = ''
+       OR LOWER(TRIM(COALESCE(address, ''))) IN ('-', '—', '–', 'n/a', 'na', '#n/a', 'null', 'none', 'tbd')
+     )`,
+  );
+
+  return { upserted, dncMarked, skippedEmpty };
 }
 
 function parseDncKeys(rows: string[][], hasHeader = true): Set<string> {
@@ -380,8 +404,10 @@ export async function loadFixtureIntoDb(): Promise<SyncResult> {
   const dncText = FIXTURE_DNC_CSV;
   const leads = cellsToLeadRows(parseCsv(dbText), true);
   const dncKeys = dncText ? parseDncKeys(parseCsv(dncText), true) : new Set<string>();
-  const { upserted, dncMarked } = await upsertLeads(leads, dncKeys);
-  const message = `Loaded ${upserted} fixture Database rows (${dncMarked} DNC-flagged)`;
+  const { upserted, dncMarked, skippedEmpty } = await upsertLeads(leads, dncKeys);
+  const skipped =
+    skippedEmpty > 0 ? `; skipped ${skippedEmpty} empty formula row${skippedEmpty === 1 ? "" : "s"}` : "";
+  const message = `Loaded ${upserted} fixture Database rows (${dncMarked} DNC-flagged)${skipped}`;
   const lastSyncAt = await setSyncMeta("fixture", message);
   return { mode: "fixture", rowsUpserted: upserted, dncMarked, lastSyncAt, message };
 }
@@ -392,8 +418,10 @@ export async function syncFromCsvText(
 ): Promise<SyncResult> {
   const leads = cellsToLeadRows(parseCsv(databaseCsv), true);
   const dncKeys = dncCsv ? parseDncKeys(parseCsv(dncCsv), true) : new Set<string>();
-  const { upserted, dncMarked } = await upsertLeads(leads, dncKeys);
-  const message = `Parsed pasted CSV: ${upserted} rows (${dncMarked} DNC-flagged)`;
+  const { upserted, dncMarked, skippedEmpty } = await upsertLeads(leads, dncKeys);
+  const skipped =
+    skippedEmpty > 0 ? `; skipped ${skippedEmpty} empty formula row${skippedEmpty === 1 ? "" : "s"}` : "";
+  const message = `Parsed pasted CSV: ${upserted} rows (${dncMarked} DNC-flagged)${skipped}`;
   const lastSyncAt = await setSyncMeta("csv", message);
   return { mode: "csv", rowsUpserted: upserted, dncMarked, lastSyncAt, message };
 }
@@ -407,8 +435,10 @@ export async function syncFromAppsScriptPayload(payload: {
   const dnc = Array.isArray(payload.dnc) ? payload.dnc : [];
   const leads = objectsToLeadRows(database);
   const dncKeys = parseDncKeysFromObjects(dnc);
-  const { upserted, dncMarked } = await upsertLeads(leads, dncKeys);
-  const message = `Apps Script sync: ${upserted} Database rows (${dncMarked} DNC-flagged)${
+  const { upserted, dncMarked, skippedEmpty } = await upsertLeads(leads, dncKeys);
+  const skipped =
+    skippedEmpty > 0 ? `; skipped ${skippedEmpty} empty formula row${skippedEmpty === 1 ? "" : "s"}` : "";
+  const message = `Apps Script sync: ${upserted} Database rows (${dncMarked} DNC-flagged)${skipped}${
     payload.updatedAt ? `; sheet updatedAt ${payload.updatedAt}` : ""
   }`;
   const lastSyncAt = await setSyncMeta("apps-script", message);
@@ -656,8 +686,12 @@ export async function runSync(opts?: {
     if (remote) {
       const leads = cellsToLeadRows(remote.database, true);
       const dncKeys = parseDncKeys(remote.dnc, true);
-      const { upserted, dncMarked } = await upsertLeads(leads, dncKeys);
-      const message = `Google Sheets read-only sync: ${upserted} rows (${dncMarked} DNC-flagged)`;
+      const { upserted, dncMarked, skippedEmpty } = await upsertLeads(leads, dncKeys);
+      const skipped =
+        skippedEmpty > 0
+          ? `; skipped ${skippedEmpty} empty formula row${skippedEmpty === 1 ? "" : "s"}`
+          : "";
+      const message = `Google Sheets read-only sync: ${upserted} rows (${dncMarked} DNC-flagged)${skipped}`;
       const lastSyncAt = await setSyncMeta("google", message);
       return { mode: "google", rowsUpserted: upserted, dncMarked, lastSyncAt, message };
     }

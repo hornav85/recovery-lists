@@ -6,7 +6,7 @@ import {
 import { sql, type PublicUser } from "./db";
 import { ensureStoredPhonesNormalized, normalizePhone } from "./phone";
 import { HIDDEN_OUTCOMES, normalizeStatus } from "./statuses";
-import { activeSortValue } from "./prospect";
+import { activeSortValue, hasRealLeadInfo } from "./prospect";
 import { groupByIdentity, identityTokens } from "./identity";
 import { loadDncPhones, scrubPhoneKey } from "./scrub";
 import { pacificYmd } from "./time";
@@ -134,6 +134,8 @@ async function buildActiveQueue(leads: LeadDb[]): Promise<QueueLead[]> {
 
   for (const group of groups) {
     const top = { ...group[0], phone: normalizePhone(group[0].phone) };
+    // Skip status-formula shells with no real person (name + phone + address).
+    if (!hasRealLeadInfo(top)) continue;
     const keys = [...new Set(group.map((r) => r.prospect_key))];
     const { latest, days } = summarizeAttempts(keys, latestAttempts, daysByKey);
     if (isHiddenLead(top, latest ?? undefined)) continue;
