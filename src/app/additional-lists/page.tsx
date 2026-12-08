@@ -209,9 +209,9 @@ export default async function AdditionalListsPage({
     <AppShell user={user}>
       <h1>Additional lists</h1>
       <p className="muted">
-        Separate from the Database sync. Each uploaded file is its own list. Every time you save an
-        outcome it counts as a new attempt — same-day redials add another attempt instead of
-        replacing the last one. The latest outcome and notes stay visible on the row.
+        Separate from the Database sync. Each uploaded file is its own list. Every saved outcome
+        counts as a new attempt (same-day redials add another). The live outcome stays on the row;
+        attempt tabs move up the next Pacific day.
       </p>
 
       <AdminLeadSearch
@@ -326,8 +326,8 @@ export default async function AdditionalListsPage({
               <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Today on {active.name}</h2>
               <p className="muted" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
                 Resets each Pacific midnight. Pending = no outcome saved today. Dialed = at least
-                one outcome logged today. Attempts = how many outcomes have been saved for that
-                person (including redials today).
+                one outcome logged today. Attempts = how many outcomes have been saved (including
+                redials today). Attempt tabs move up the next day.
               </p>
               <div className="row" style={{ flexWrap: "wrap", gap: "0.65rem" }}>
                 <span className="badge warn">Pending today · {todayAll.pendingToday}</span>
