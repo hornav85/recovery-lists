@@ -307,6 +307,18 @@ export function formatPacific(iso: string): string {
   }).format(d);
 }
 
+/** Pacific calendar date only (no time) — for agent note attribution. */
+export function formatPacificDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: REPORT_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
 const CALL_CSV_HEADERS = [
   "Dialed at (Pacific)",
   "Agent",

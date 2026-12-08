@@ -13,11 +13,11 @@ import {
   type LeadDb,
 } from "@/lib/leads";
 import { listsPath } from "@/lib/queue-filters";
-import { formatPacific } from "@/lib/reports";
+import { formatPacificDate } from "@/lib/reports";
 
-function noteWhen(iso: string | null | undefined, fallback = "—"): string {
+function noteDate(iso: string | null | undefined, fallback = "—"): string {
   if (!iso) return fallback;
-  const formatted = formatPacific(iso);
+  const formatted = formatPacificDate(iso);
   return formatted || fallback;
 }
 
@@ -79,10 +79,9 @@ function LeadFields({
 
 type DisplayNote = {
   key: string;
-  sourceLabel: string;
-  who: string;
-  when: string;
-  detail?: string;
+  sourceLabel: "Database note" | "Agent note";
+  /** Agent notes only: name · date · outcome */
+  meta?: string;
   body: string;
 };
 
@@ -96,9 +95,6 @@ function NotesPanel({
   history: LeadDb[];
   attempts: AttemptRow[];
 }) {
-  const sheetWho = (active.agent || "").trim() || "Database";
-  const sheetWhen = noteWhen(active.synced_at, "from Database");
-
   const entries: DisplayNote[] = [];
 
   const followups = (active.notes_followups || "").trim();
@@ -106,8 +102,6 @@ function NotesPanel({
     entries.push({
       key: `db-followups-${active.id}`,
       sourceLabel: "Database note",
-      who: sheetWho,
-      when: sheetWhen,
       body: followups,
     });
   }
@@ -117,8 +111,6 @@ function NotesPanel({
     entries.push({
       key: `db-notes-${active.id}`,
       sourceLabel: "Database note",
-      who: sheetWho,
-      when: sheetWhen,
       body: sheetNotes,
     });
   }
@@ -126,12 +118,13 @@ function NotesPanel({
   for (const a of attempts) {
     const body = (a.notes || "").trim();
     if (!body) continue;
+    const who = a.agent_display_name || "Agent";
+    const when = noteDate(a.created_at);
+    const bits = [who, when, a.outcome].filter(Boolean);
     entries.push({
       key: `attempt-${a.id}`,
       sourceLabel: "Agent note",
-      who: a.agent_display_name || "Agent",
-      when: noteWhen(a.created_at),
-      detail: a.outcome,
+      meta: bits.join(" · "),
       body,
     });
   }
@@ -139,16 +132,10 @@ function NotesPanel({
   for (const h of history) {
     const follow = (h.notes_followups || "").trim();
     const plain = (h.notes || "").trim();
-    const who = (h.agent || "").trim() || "Database";
-    const when =
-      h.appointment_date || h.date_col || noteWhen(h.synced_at, "older Database row");
     if (follow) {
       entries.push({
         key: `hist-follow-${h.id}`,
         sourceLabel: "Database note",
-        who,
-        when,
-        detail: `older row #${h.id}`,
         body: follow,
       });
     }
@@ -156,9 +143,6 @@ function NotesPanel({
       entries.push({
         key: `hist-notes-${h.id}`,
         sourceLabel: "Database note",
-        who,
-        when,
-        detail: `older row #${h.id}`,
         body: plain,
       });
     }
@@ -176,11 +160,15 @@ function NotesPanel({
           {entries.map((n) => (
             <li key={n.key} style={{ marginBottom: "0.65rem" }}>
               <div style={{ marginBottom: "0.2rem" }}>
-                <span className="badge">{n.sourceLabel}</span>{" "}
-                <span className="muted" style={{ fontSize: "0.85rem" }}>
-                  {n.who} · {n.when}
-                  {n.detail ? ` · ${n.detail}` : ""}
-                </span>
+                <span className="badge">{n.sourceLabel}</span>
+                {n.meta ? (
+                  <>
+                    {" "}
+                    <span className="muted" style={{ fontSize: "0.85rem" }}>
+                      {n.meta}
+                    </span>
+                  </>
+                ) : null}
               </div>
               <div style={{ whiteSpace: "pre-wrap" }}>{n.body}</div>
             </li>

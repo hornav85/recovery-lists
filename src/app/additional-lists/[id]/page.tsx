@@ -11,7 +11,7 @@ import {
   getManualRowDetail,
   isPhoneColumn,
 } from "@/lib/manual-lists";
-import { formatPacific } from "@/lib/reports";
+import { formatPacificDate } from "@/lib/reports";
 
 export default async function AdditionalListProspectPage({
   params,
@@ -99,7 +99,7 @@ export default async function AdditionalListProspectPage({
                   <div style={{ marginBottom: "0.2rem" }}>
                     <span className="badge">Agent note</span>{" "}
                     <span className="muted" style={{ fontSize: "0.85rem" }}>
-                      {attempt.agent_display_name} · {formatPacific(attempt.created_at)} ·{" "}
+                      {attempt.agent_display_name} · {formatPacificDate(attempt.created_at)} ·{" "}
                       {attempt.outcome}
                     </span>
                   </div>

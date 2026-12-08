@@ -15,6 +15,7 @@ import {
   getAssignedStatuses,
   getQueueForAttemptBucket,
   getQueueForStatus,
+  todayCountsForRecoveryQueue,
   type QueueLead,
 } from "@/lib/leads";
 import { applyQueueView, filterQueueBySearch, listViewSearch, parseQueueSort, sortLabel } from "@/lib/queue-filters";
@@ -59,56 +60,73 @@ function QueueTable({
     return <p className="muted">{empty}</p>;
   }
   return (
-    <table className="table">
-      <thead>
-        <tr>
-          {showList ? <th>List</th> : null}
-          <th>Name</th>
-          <th>Phone</th>
-          <th>Status</th>
-          <th>Appt</th>
-          <th>Attempts</th>
-          <th>Last attempt</th>
-        </tr>
-      </thead>
-      <tbody>
-        {queue.map((lead) => (
-          <tr key={lead.id}>
-            {showList ? (
-              <td>
-                <span className="badge">{normalizeStatus(lead.status) || "—"}</span>
-              </td>
-            ) : null}
-            <td>
-              <Link href={returnQuery ? `/leads/${lead.id}?${returnQuery}` : `/leads/${lead.id}`}>
-                {lead.name || "—"}
-              </Link>
-            </td>
-            <td>
-              <PhoneLink phone={lead.phone} />
-            </td>
-            <td>
-              <span className="badge">{lead.status || "—"}</span>
-            </td>
-            <td>{lead.appointment_date || lead.date_col || "—"}</td>
-            <td>
-              {lead.attempt_count >= 6 ? (
-                <span className="badge warn">{lead.attempt_count} · burned</span>
-              ) : (
-                <span className="badge">{lead.attempt_count}</span>
-              )}
-            </td>
-            <td>
-              {lead.latest_attempt ? (
-                <span className="badge">{lead.latest_attempt.outcome}</span>
-              ) : (
-                <span className="muted">—</span>
-              )}
-            </td>
+    <div style={{ overflowX: "auto" }}>
+      <table className="table">
+        <thead>
+          <tr>
+            {showList ? <th>List</th> : null}
+            <th>Name</th>
+            <th>Phone</th>
+            <th>Outcome</th>
+            <th>Notes</th>
+            <th>Today</th>
+            <th>Attempts</th>
+            <th>Status</th>
+            <th>Appt</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {queue.map((lead) => {
+            const notes = (lead.latest_attempt?.notes || "").trim();
+            return (
+              <tr key={lead.id}>
+                {showList ? (
+                  <td>
+                    <span className="badge">{normalizeStatus(lead.status) || "—"}</span>
+                  </td>
+                ) : null}
+                <td>
+                  <Link href={returnQuery ? `/leads/${lead.id}?${returnQuery}` : `/leads/${lead.id}`}>
+                    {lead.name || "—"}
+                  </Link>
+                </td>
+                <td>
+                  <PhoneLink phone={lead.phone} />
+                </td>
+                <td>
+                  {lead.latest_attempt ? (
+                    <span className="badge">{lead.latest_attempt.outcome}</span>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+                <td style={{ whiteSpace: "pre-wrap", maxWidth: "18rem" }}>
+                  {notes || <span className="muted">—</span>}
+                </td>
+                <td>
+                  {lead.dialedToday ? (
+                    <span className="badge">Dialed</span>
+                  ) : (
+                    <span className="badge warn">Pending</span>
+                  )}
+                </td>
+                <td>
+                  {lead.attempt_count >= 6 ? (
+                    <span className="badge warn">{lead.attempt_count} · burned</span>
+                  ) : (
+                    <span className="badge">{lead.attempt_count}</span>
+                  )}
+                </td>
+                <td>
+                  <span className="badge">{lead.status || "—"}</span>
+                </td>
+                <td>{lead.appointment_date || lead.date_col || "—"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -155,18 +173,21 @@ export default async function ListsPage({
       : attemptFilter;
 
   let rawQueue: QueueLead[] = [];
+  let listForToday: QueueLead[] = [];
   let bucketCounts: Record<string, number> = {};
   let title = "";
 
   if (view === "attempts" && activeAttemptBucket) {
     const allowed = user.role === "admin" ? null : statuses.map((s) => s.name);
     rawQueue = await getQueueForAttemptBucket(activeAttemptBucket, allowed);
+    listForToday = rawQueue;
     title = `${bucketLabel(activeAttemptBucket)} (all assigned statuses)`;
   } else if (activeStatus) {
     const full = await getQueueForStatus(activeStatus);
+    listForToday = full;
     bucketCounts = countByAttemptBucket(full);
     rawQueue = activeAttemptBucket
-      ? await getQueueForStatus(activeStatus, activeAttemptBucket)
+      ? full.filter((lead) => lead.attempt_bucket === activeAttemptBucket)
       : full;
     title = activeAttemptBucket
       ? `${activeStatus} · ${bucketLabel(activeAttemptBucket)}`
@@ -175,6 +196,8 @@ export default async function ListsPage({
 
   const viewed = applyQueueView(rawQueue, { sort, fromYmd, toYmd });
   const queue = searchQuery ? filterQueueBySearch(viewed, searchQuery) : viewed;
+  const todayAll = todayCountsForRecoveryQueue(listForToday);
+  const todayView = todayCountsForRecoveryQueue(queue);
 
   const persist = {
     view: view === "attempts" ? "attempts" : undefined,
@@ -243,12 +266,11 @@ export default async function ListsPage({
         </div>
       ) : null}
       <p className="muted">
-        Status lists use each prospect&apos;s <strong>latest appointment</strong> only. An older
-        Cancelled meeting drops off Cancelled once a later meeting is Sold (or any other status).{" "}
-        <strong>All attempts</strong> keeps dialed leads visible through the end of the Pacific day
-        (including Recovered/DNC); they drop off the next day. Sheet DNC hides immediately.{" "}
-        <strong>0 attempts</strong> moves a lead after a real dial. Same-day outcome edits replace
-        today&apos;s result (no double count). <strong>Burned out</strong> = 6+ dial days.
+        Status lists use each prospect&apos;s <strong>latest appointment</strong> only. Every saved
+        outcome counts as its own attempt (same-day redials add another). The live outcome stays on
+        the row; attempt tabs (0, 1, 2…) move up the next Pacific day. Recovered/DNC stay visible
+        through the end of today, then drop off. Sheet DNC hides immediately.{" "}
+        <strong>Burned out</strong> = 6+ attempts before today.
       </p>
 
       <div className="tabs" style={{ marginBottom: "0.5rem" }}>
@@ -392,6 +414,28 @@ export default async function ListsPage({
       )}
 
       {(view === "status" ? Boolean(activeStatus) : Boolean(activeAttemptBucket)) && (
+        <>
+        <div className="card" style={{ marginBottom: "0.85rem" }}>
+          <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>
+            Today{view === "status" && activeStatus ? ` on ${activeStatus}` : ""}
+          </h2>
+          <p className="muted" style={{ marginTop: 0, marginBottom: "0.75rem" }}>
+            Resets each Pacific midnight. Pending = no outcome saved today. Dialed = at least one
+            outcome logged today. Attempts = how many outcomes have been saved (including redials
+            today). Attempt tabs move up the next day.
+          </p>
+          <div className="row" style={{ flexWrap: "wrap", gap: "0.65rem" }}>
+            <span className="badge warn">Pending today · {todayAll.pendingToday}</span>
+            <span className="badge">Dialed today · {todayAll.dialedToday}</span>
+            <span className="badge">On this list · {todayAll.total}</span>
+            {activeAttemptBucket || searchQuery || fromYmd || toYmd ? (
+              <span className="muted" style={{ fontSize: "0.9rem" }}>
+                This view: {todayView.pendingToday} pending · {todayView.dialedToday} dialed ·{" "}
+                {todayView.total} shown
+              </span>
+            ) : null}
+          </div>
+        </div>
         <div className="card">
           <h2>
             {title}{" "}
@@ -475,6 +519,7 @@ export default async function ListsPage({
             })}
           />
         </div>
+        </>
       )}
     </AppShell>
   );

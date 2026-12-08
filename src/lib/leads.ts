@@ -1,8 +1,4 @@
-import {
-  type AttemptBucketId,
-  bucketForCount,
-  countInBucket,
-} from "./attempts";
+import { type AttemptBucketId, bucketForCount } from "./attempts";
 import { sql, type PublicUser } from "./db";
 import { ensureStoredPhonesNormalized, normalizePhone } from "./phone";
 import { HIDDEN_OUTCOMES, normalizeStatus } from "./statuses";
@@ -57,62 +53,91 @@ export type AttemptRow = {
 
 export type QueueLead = LeadDb & {
   latest_attempt: AttemptRow | null;
+  /** Total submitted outcomes (each save counts, including same-day redials). */
   attempt_count: number;
   attempt_bucket: AttemptBucketId;
+  /** True when an outcome was saved today (Pacific). */
+  dialedToday: boolean;
 };
 
-const PACIFIC_DAY_SQL = `(created_at::timestamptz AT TIME ZONE 'America/Los_Angeles')::date::text`;
+export type RecoveryTodayCounts = {
+  total: number;
+  dialedToday: number;
+  pendingToday: number;
+};
 
-type AttemptSummary = { latest: AttemptRow | null; days: Set<string> };
+type AttemptPersonStats = {
+  latest: AttemptRow | null;
+  total: number;
+  /** Outcomes logged before today — drives attempt tabs until the next Pacific day. */
+  beforeToday: number;
+  dialedToday: boolean;
+};
 
-/** Attempts for a set of prospect keys, merged into one person. One Pacific dial day counts once. */
-function summarizeAttempts(
-  keys: string[],
-  latestByKey: Map<string, AttemptRow>,
-  daysByKey: Map<string, Set<string>>,
-): AttemptSummary {
-  let latest: AttemptRow | null = null;
-  const days = new Set<string>();
-  for (const key of keys) {
-    const a = latestByKey.get(key);
-    if (a && (!latest || a.id > latest.id)) latest = a;
-    for (const d of daysByKey.get(key) ?? []) days.add(d);
-  }
-  return { latest, days };
-}
-
-async function latestAttemptByProspect(): Promise<Map<string, AttemptRow>> {
+async function attemptStatsByProspect(): Promise<Map<string, AttemptRow[]>> {
   const rows = await sql<AttemptRow>(
-    `SELECT a.* FROM call_attempts a
-     INNER JOIN (
-       SELECT prospect_key, MAX(id) AS max_id FROM call_attempts GROUP BY prospect_key
-     ) t ON a.id = t.max_id`,
+    `SELECT * FROM call_attempts ORDER BY id DESC`,
   );
-  return new Map(rows.map((r) => [r.prospect_key, r]));
-}
-
-async function attemptDaysByProspect(): Promise<Map<string, Set<string>>> {
-  const rows = await sql<{ prospect_key: string; d: string }>(
-    `SELECT DISTINCT prospect_key, ${PACIFIC_DAY_SQL} AS d FROM call_attempts`,
-  );
-  const map = new Map<string, Set<string>>();
-  for (const r of rows) {
-    const set = map.get(r.prospect_key) ?? new Set<string>();
-    set.add(r.d);
-    map.set(r.prospect_key, set);
+  const map = new Map<string, AttemptRow[]>();
+  for (const row of rows) {
+    const list = map.get(row.prospect_key) || [];
+    list.push(row);
+    map.set(row.prospect_key, list);
   }
   return map;
 }
 
+function summarizePersonAttempts(
+  keys: string[],
+  byKey: Map<string, AttemptRow[]>,
+  today: string,
+): AttemptPersonStats {
+  const all: AttemptRow[] = [];
+  for (const key of keys) {
+    for (const row of byKey.get(key) || []) all.push(row);
+  }
+  all.sort((a, b) => b.id - a.id);
+  let beforeToday = 0;
+  let dialedToday = false;
+  for (const row of all) {
+    const day = pacificYmd(new Date(row.created_at));
+    if (day === today) dialedToday = true;
+    else if (day < today) beforeToday++;
+  }
+  return {
+    latest: all[0] || null,
+    total: all.length,
+    beforeToday,
+    dialedToday,
+  };
+}
+
+/** Attempt-tab count: outcomes before today (Pacific). Today's dials do not move the tab yet. */
 export async function attemptCountForKeys(prospectKeys: string[]): Promise<number> {
   if (prospectKeys.length === 0) return 0;
-  const rows = await sql<{ c: string | number }>(
-    `SELECT COUNT(DISTINCT ${PACIFIC_DAY_SQL}) AS c
-     FROM call_attempts
-     WHERE prospect_key = ANY($1::text[])`,
+  const today = pacificYmd();
+  const rows = await sql<{ created_at: string }>(
+    `SELECT created_at FROM call_attempts WHERE prospect_key = ANY($1::text[])`,
     [prospectKeys],
   );
-  return Number(rows[0]?.c || 0);
+  let beforeToday = 0;
+  for (const row of rows) {
+    const day = pacificYmd(new Date(row.created_at));
+    if (day < today) beforeToday++;
+  }
+  return beforeToday;
+}
+
+export function todayCountsForRecoveryQueue(queue: QueueLead[]): RecoveryTodayCounts {
+  let dialedToday = 0;
+  for (const row of queue) {
+    if (row.dialedToday) dialedToday++;
+  }
+  return {
+    total: queue.length,
+    dialedToday,
+    pendingToday: queue.length - dialedToday,
+  };
 }
 
 export async function attemptCountForProspect(prospectKey: string): Promise<number> {
@@ -126,8 +151,8 @@ export async function attemptCountForProspect(prospectKey: string): Promise<numb
  */
 async function buildActiveQueue(leads: LeadDb[]): Promise<QueueLead[]> {
   const groups = groupByIdentity(leads);
-  const latestAttempts = await latestAttemptByProspect();
-  const daysByKey = await attemptDaysByProspect();
+  const byKey = await attemptStatsByProspect();
+  const today = pacificYmd();
   // DNC on an additional list (or any past DNC dial) must hide the person on recovery too.
   const crossDnc = await loadDncPhones();
   const active: QueueLead[] = [];
@@ -137,21 +162,23 @@ async function buildActiveQueue(leads: LeadDb[]): Promise<QueueLead[]> {
     // Skip status-formula shells with no real person (name + phone + address).
     if (!hasRealLeadInfo(top)) continue;
     const keys = [...new Set(group.map((r) => r.prospect_key))];
-    const { latest, days } = summarizeAttempts(keys, latestAttempts, daysByKey);
-    if (isHiddenLead(top, latest ?? undefined)) continue;
+    const stats = summarizePersonAttempts(keys, byKey, today);
+    if (isHiddenLead(top, stats.latest ?? undefined)) continue;
     const phoneKey = scrubPhoneKey(top.phone);
     if (phoneKey && crossDnc.has(phoneKey)) continue;
-    const attempt_count = days.size;
     active.push({
       ...top,
-      latest_attempt: latest,
-      attempt_count,
-      attempt_bucket: bucketForCount(attempt_count),
+      latest_attempt: stats.latest,
+      attempt_count: stats.total,
+      // Tabs stay put until the next Pacific day; today's dials still show on the row.
+      attempt_bucket: bucketForCount(stats.beforeToday),
+      dialedToday: stats.dialedToday,
     });
   }
 
-  // Fewest attempts first (dial fresher leads before burned)
+  // Pending today first, then fewest lifetime attempts.
   active.sort((a, b) => {
+    if (a.dialedToday !== b.dialedToday) return a.dialedToday ? 1 : -1;
     if (a.attempt_count !== b.attempt_count) return a.attempt_count - b.attempt_count;
     return activeSortValue(b) - activeSortValue(a);
   });
@@ -205,7 +232,7 @@ export async function getQueueForStatus(
     (lead) => normalizeStatus(lead.status) === target,
   );
   if (attemptBucket) {
-    queue = queue.filter((l) => countInBucket(l.attempt_count, attemptBucket));
+    queue = queue.filter((l) => l.attempt_bucket === attemptBucket);
   }
   return queue;
 }
@@ -225,7 +252,7 @@ export async function getQueueForAttemptBucket(
     const allowed = new Set(allowedStatuses.map((s) => normalizeStatus(s)));
     queue = queue.filter((lead) => allowed.has(normalizeStatus(lead.status)));
   }
-  return queue.filter((l) => countInBucket(l.attempt_count, attemptBucket));
+  return queue.filter((l) => l.attempt_bucket === attemptBucket);
 }
 
 export function countByAttemptBucket(

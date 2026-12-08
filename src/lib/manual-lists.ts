@@ -1,8 +1,4 @@
-import {
-  type AttemptBucketId,
-  bucketForCount,
-  countInBucket,
-} from "./attempts";
+import { type AttemptBucketId, bucketForCount } from "./attempts";
 import { sql, type PublicUser } from "./db";
 import { fieldMatchesQuery } from "./queue-filters";
 import {
@@ -520,15 +516,19 @@ export async function getManualQueue(
         ? row.prospect_key.replace(/\D/g, "").slice(-10)
         : null);
     if (phoneKey && shouldHideOnAdditionalList(phoneKey, listId, sets)) continue;
-    const dialedToday = history.some(
-      (attempt) => pacificYmd(new Date(attempt.created_at)) === today,
-    );
-    // Each submitted outcome counts — same-day redials are separate attempts.
+    let dialedToday = false;
+    let beforeToday = 0;
+    for (const attempt of history) {
+      const day = pacificYmd(new Date(attempt.created_at));
+      if (day === today) dialedToday = true;
+      else if (day < today) beforeToday++;
+    }
+    // Each submitted outcome counts in Attempts; tabs use prior days only until tomorrow.
     const attempt_count = history.length;
     queue.push({
       ...toManualRow(row),
       attempt_count,
-      attempt_bucket: bucketForCount(attempt_count),
+      attempt_bucket: bucketForCount(beforeToday),
       dialedToday,
       latest_attempt: latest,
     });
@@ -540,7 +540,7 @@ export async function getManualQueue(
     return (a.name || "").localeCompare(b.name || "");
   });
   const filtered = attemptBucket
-    ? queue.filter((row) => countInBucket(row.attempt_count, attemptBucket))
+    ? queue.filter((row) => row.attempt_bucket === attemptBucket)
     : queue;
   return { columns, queue: filtered };
 }
