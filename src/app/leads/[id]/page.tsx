@@ -13,6 +13,13 @@ import {
   type LeadDb,
 } from "@/lib/leads";
 import { listsPath } from "@/lib/queue-filters";
+import { formatPacific } from "@/lib/reports";
+
+function noteWhen(iso: string | null | undefined, fallback = "—"): string {
+  if (!iso) return fallback;
+  const formatted = formatPacific(iso);
+  return formatted || fallback;
+}
 
 function LeadFields({
   lead,
@@ -70,6 +77,15 @@ function LeadFields({
   );
 }
 
+type DisplayNote = {
+  key: string;
+  sourceLabel: string;
+  who: string;
+  when: string;
+  detail?: string;
+  body: string;
+};
+
 /** Column S + sheet Q notes + prior sheet-row notes + app attempt notes. */
 function NotesPanel({
   active,
@@ -80,71 +96,96 @@ function NotesPanel({
   history: LeadDb[];
   attempts: AttemptRow[];
 }) {
-  const note = (active.notes_followups || "").trim();
+  const sheetWho = (active.agent || "").trim() || "Database";
+  const sheetWhen = noteWhen(active.synced_at, "from Database");
 
-  const priorSheetNotes = history
-    .map((h) => {
-      const s = (h.notes_followups || "").trim();
-      if (!s) return null;
-      return {
-        id: h.id,
-        when: h.appointment_date || h.date_col || "older row",
-        agent: h.agent || "sheet agent",
-        note: s,
-      };
-    })
-    .filter(Boolean) as Array<{
-    id: number;
-    when: string;
-    agent: string;
-    note: string;
-  }>;
+  const entries: DisplayNote[] = [];
 
-  const agentNotes = attempts.filter((a) => (a.notes || "").trim());
+  const followups = (active.notes_followups || "").trim();
+  if (followups) {
+    entries.push({
+      key: `db-followups-${active.id}`,
+      sourceLabel: "Database note",
+      who: sheetWho,
+      when: sheetWhen,
+      body: followups,
+    });
+  }
+
+  const sheetNotes = (active.notes || "").trim();
+  if (sheetNotes) {
+    entries.push({
+      key: `db-notes-${active.id}`,
+      sourceLabel: "Database note",
+      who: sheetWho,
+      when: sheetWhen,
+      body: sheetNotes,
+    });
+  }
+
+  for (const a of attempts) {
+    const body = (a.notes || "").trim();
+    if (!body) continue;
+    entries.push({
+      key: `attempt-${a.id}`,
+      sourceLabel: "Agent note",
+      who: a.agent_display_name || "Agent",
+      when: noteWhen(a.created_at),
+      detail: a.outcome,
+      body,
+    });
+  }
+
+  for (const h of history) {
+    const follow = (h.notes_followups || "").trim();
+    const plain = (h.notes || "").trim();
+    const who = (h.agent || "").trim() || "Database";
+    const when =
+      h.appointment_date || h.date_col || noteWhen(h.synced_at, "older Database row");
+    if (follow) {
+      entries.push({
+        key: `hist-follow-${h.id}`,
+        sourceLabel: "Database note",
+        who,
+        when,
+        detail: `older row #${h.id}`,
+        body: follow,
+      });
+    }
+    if (plain) {
+      entries.push({
+        key: `hist-notes-${h.id}`,
+        sourceLabel: "Database note",
+        who,
+        when,
+        detail: `older row #${h.id}`,
+        body: plain,
+      });
+    }
+  }
 
   return (
     <div style={{ marginTop: "1.1rem", paddingTop: "0.85rem", borderTop: "1px solid var(--border)" }}>
       <h2 style={{ margin: "0 0 0.65rem", fontSize: "1rem" }}>Notes</h2>
-      <div style={{ whiteSpace: "pre-wrap", marginBottom: "0.75rem" }}>
-        {note || <span className="muted">—</span>}
-      </div>
-
-      <h3 style={{ margin: "0.85rem 0 0.45rem", fontSize: "0.95rem", fontWeight: 600 }}>
-        Previous agent notes (this app)
-      </h3>
-      {agentNotes.length === 0 ? (
+      {entries.length === 0 ? (
         <p className="muted" style={{ margin: 0 }}>
-          No attempt notes logged in Recovery Lists yet.
+          No notes yet.
         </p>
       ) : (
         <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
-          {agentNotes.map((a) => (
-            <li key={a.id} style={{ marginBottom: "0.45rem" }}>
-              <span className="muted" style={{ fontSize: "0.85rem" }}>
-                {a.created_at} · {a.agent_display_name} · {a.outcome}
-              </span>
-              <div style={{ whiteSpace: "pre-wrap" }}>{a.notes}</div>
+          {entries.map((n) => (
+            <li key={n.key} style={{ marginBottom: "0.65rem" }}>
+              <div style={{ marginBottom: "0.2rem" }}>
+                <span className="badge">{n.sourceLabel}</span>{" "}
+                <span className="muted" style={{ fontSize: "0.85rem" }}>
+                  {n.who} · {n.when}
+                  {n.detail ? ` · ${n.detail}` : ""}
+                </span>
+              </div>
+              <div style={{ whiteSpace: "pre-wrap" }}>{n.body}</div>
             </li>
           ))}
         </ul>
-      )}
-
-      {priorSheetNotes.length > 0 && (
-        <>
-          <h3 style={{ margin: "0.85rem 0 0.45rem", fontSize: "0.95rem", fontWeight: 600 }}>
-            Notes from older sheet rows
-          </h3>
-          <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
-            {priorSheetNotes.map((n) => (
-              <li key={n.id} style={{ marginBottom: "0.45rem" }}>
-                <span className="muted" style={{ fontSize: "0.85rem" }}>
-                  #{n.id} · {n.when} · {n.agent}
-                </span>
-                <div style={{ whiteSpace: "pre-wrap" }}>{n.note}</div>
-              </li>
-            ))}
-          </ul>
-        </>
       )}
     </div>
   );
