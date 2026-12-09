@@ -180,6 +180,12 @@ export default async function AdditionalListsPage({
   await ensureFixtureLeads();
 
   const lists = await getAssignedManualLists(user.id, user.role);
+  // Admins can hand off any uploaded list even before it is assigned to an agent.
+  const allUploaded = user.role === "admin" ? await listManualLists() : [];
+  const exportChoices =
+    user.role === "admin"
+      ? allUploaded.map((list) => ({ value: String(list.id), label: list.name }))
+      : lists.map((list) => ({ value: String(list.id), label: list.name }));
   const sp = await searchParams;
   const requested = Number(sp.list);
   const active = lists.find((list) => list.id === requested) || lists[0] || null;
@@ -214,6 +220,25 @@ export default async function AdditionalListsPage({
         counts as a new attempt (same-day redials add another). The live outcome stays on the row;
         attempt tabs move up the next Pacific day.
       </p>
+
+      {exportChoices.length > 0 ? (
+        <div className="card" style={{ marginBottom: "0.85rem" }}>
+          <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Hand off results</h2>
+          <p className="muted" style={{ marginTop: 0, marginBottom: "0.65rem" }}>
+            Download one additional list or all of them in a single CSV with last outcome, notes,
+            and attempts — ready to send back if another group takes over.
+          </p>
+          <ResultsCsvDownload
+            kind="additional"
+            defaultValue={
+              active
+                ? String(active.id)
+                : exportChoices[0]?.value
+            }
+            options={exportChoices}
+          />
+        </div>
+      ) : null}
 
       <AdminLeadSearch
         hrefBase="/additional-lists"
@@ -293,25 +318,7 @@ export default async function AdditionalListsPage({
           )}
         </div>
       ) : null}
-      {user.role === "admin" ? <AdditionalListManager lists={await listManualLists()} /> : null}
-
-      {lists.length > 0 ? (
-        <div className="card" style={{ marginBottom: "0.85rem" }}>
-          <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Hand off results</h2>
-          <p className="muted" style={{ marginTop: 0, marginBottom: "0.65rem" }}>
-            Download one additional list or all of them in a single CSV with last outcome, notes,
-            and attempts — ready to send back if another group takes over.
-          </p>
-          <ResultsCsvDownload
-            kind="additional"
-            defaultValue={active ? String(active.id) : undefined}
-            options={lists.map((list) => ({
-              value: String(list.id),
-              label: list.name,
-            }))}
-          />
-        </div>
-      ) : null}
+      {user.role === "admin" ? <AdditionalListManager lists={allUploaded} /> : null}
 
       {lists.length === 0 ? (
         <div className="card">

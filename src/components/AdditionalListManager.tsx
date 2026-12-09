@@ -162,7 +162,13 @@ export function AdditionalListManager({ lists }: { lists: ManualListSummary[] })
                       list.assignedAgents.join(", ")
                     )}
                   </td>
-                  <td className="row" style={{ flexWrap: "wrap" }}>
+                  <td className="row" style={{ flexWrap: "wrap", gap: "0.4rem" }}>
+                    <a
+                      className="btn secondary"
+                      href={`/api/additional-lists/export?list=${list.id}`}
+                    >
+                      Download results
+                    </a>
                     <label className="btn secondary" style={{ cursor: "pointer" }}>
                       Replace file
                       <input
