@@ -4,7 +4,11 @@ import {
   additionalResultsToCsv,
   type ManualExportSection,
 } from "@/lib/list-export";
-import { getAssignedManualLists, getManualQueue } from "@/lib/manual-lists";
+import {
+  getAssignedManualLists,
+  getManualQueue,
+  listManualLists,
+} from "@/lib/manual-lists";
 
 export async function GET(req: Request) {
   try {
@@ -13,20 +17,24 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const scope = (url.searchParams.get("scope") || "").trim(); // "all" or list id
     const listIdRaw = url.searchParams.get("list");
-    const assigned = await getAssignedManualLists(user.id, user.role);
+    // Admins can export any uploaded list; agents only their assignments.
+    const available =
+      user.role === "admin"
+        ? (await listManualLists()).map((l) => ({ id: l.id, name: l.name }))
+        : await getAssignedManualLists(user.id, user.role);
 
-    if (assigned.length === 0) {
-      return Response.json({ error: "No additional lists assigned" }, { status: 404 });
+    if (available.length === 0) {
+      return Response.json({ error: "No additional lists available" }, { status: 404 });
     }
 
     const wantAll = scope === "all" || listIdRaw === "all";
-    let targets = assigned;
+    let targets = available;
     if (!wantAll) {
       const id = Number(listIdRaw || scope);
       if (!Number.isFinite(id)) {
         return Response.json({ error: "list or scope=all required" }, { status: 400 });
       }
-      const one = assigned.find((l) => l.id === id);
+      const one = available.find((l) => l.id === id);
       if (!one) {
         return Response.json({ error: "Not assigned to this list" }, { status: 403 });
       }
