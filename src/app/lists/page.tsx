@@ -21,6 +21,7 @@ import {
 import { applyQueueView, filterQueueBySearch, listViewSearch, parseQueueSort, sortLabel } from "@/lib/queue-filters";
 import { searchVisibleManualRows } from "@/lib/manual-lists";
 import { normalizeStatus } from "@/lib/statuses";
+import { ResultsCsvDownload } from "@/components/ResultsCsvDownload";
 
 function buildHref(opts: {
   status?: string;
@@ -272,6 +273,21 @@ export default async function ListsPage({
         through the end of today, then drop off. Sheet DNC hides immediately.{" "}
         <strong>Burned out</strong> = 6+ attempts before today.
       </p>
+
+      {statuses.length > 0 ? (
+        <div className="card" style={{ marginBottom: "0.85rem" }}>
+          <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Hand off results</h2>
+          <p className="muted" style={{ marginTop: 0, marginBottom: "0.65rem" }}>
+            Download a full recovery list (or all of them) with last outcome, notes, and attempts —
+            ready to send back if another group takes over.
+          </p>
+          <ResultsCsvDownload
+            kind="recovery"
+            defaultValue={view === "status" && activeStatus ? activeStatus : undefined}
+            options={statuses.map((s) => ({ value: s.name, label: s.name }))}
+          />
+        </div>
+      ) : null}
 
       <div className="tabs" style={{ marginBottom: "0.5rem" }}>
         <Link

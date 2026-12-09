@@ -5,6 +5,7 @@ import { AdditionalSearchHits } from "@/components/AdditionalSearchHits";
 import { AdminLeadSearch } from "@/components/AdminLeadSearch";
 import { AppShell } from "@/components/AppShell";
 import { PhoneLink } from "@/components/PhoneLink";
+import { ResultsCsvDownload } from "@/components/ResultsCsvDownload";
 import { ATTEMPT_BUCKETS, parseAttemptBucket, bucketLabel } from "@/lib/attempts";
 import { getSessionUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
@@ -293,6 +294,24 @@ export default async function AdditionalListsPage({
         </div>
       ) : null}
       {user.role === "admin" ? <AdditionalListManager lists={await listManualLists()} /> : null}
+
+      {lists.length > 0 ? (
+        <div className="card" style={{ marginBottom: "0.85rem" }}>
+          <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Hand off results</h2>
+          <p className="muted" style={{ marginTop: 0, marginBottom: "0.65rem" }}>
+            Download one additional list or all of them in a single CSV with last outcome, notes,
+            and attempts — ready to send back if another group takes over.
+          </p>
+          <ResultsCsvDownload
+            kind="additional"
+            defaultValue={active ? String(active.id) : undefined}
+            options={lists.map((list) => ({
+              value: String(list.id),
+              label: list.name,
+            }))}
+          />
+        </div>
+      ) : null}
 
       {lists.length === 0 ? (
         <div className="card">
