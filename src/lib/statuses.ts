@@ -102,6 +102,8 @@ export const ATTEMPT_OUTCOMES = [
   "No Answer Voicemail",
   "Busy tone",
   "Service not available",
+  "Not a home owner",
+  "Wrong number",
   "DNC",
   "Not interested",
   "Already did project",
