@@ -223,7 +223,7 @@ export default async function AdditionalListsPage({
         attempt tabs move up the next Pacific day.
       </p>
 
-      {exportChoices.length > 0 ? (
+      {adminUi && exportChoices.length > 0 ? (
         <div className="card" style={{ marginBottom: "0.85rem" }}>
           <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Hand off results</h2>
           <p className="muted" style={{ marginTop: 0, marginBottom: "0.65rem" }}>

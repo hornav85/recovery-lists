@@ -277,7 +277,7 @@ export default async function ListsPage({
         <strong>Burned out</strong> = 6+ attempts before today.
       </p>
 
-      {statuses.length > 0 ? (
+      {adminUi && statuses.length > 0 ? (
         <div className="card" style={{ marginBottom: "0.85rem" }}>
           <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Hand off results</h2>
           <p className="muted" style={{ marginTop: 0, marginBottom: "0.65rem" }}>
@@ -509,20 +509,22 @@ export default async function ListsPage({
                 : ""}
               {searchQuery ? ` · this list “${searchQuery}”` : ""}.
             </p>
-            <a
-              className="btn secondary"
-              href={`/api/lists/export?${new URLSearchParams({
-                ...(view === "attempts" ? { view: "attempts" } : {}),
-                ...(view === "status" && activeStatus ? { status: activeStatus } : {}),
-                ...(activeAttemptBucket ? { attempts: activeAttemptBucket } : {}),
-                ...(sort !== "attempts" ? { sort } : {}),
-                ...(fromYmd ? { from: fromYmd } : {}),
-                ...(toYmd ? { to: toYmd } : {}),
-                ...(searchQuery ? { q: searchQuery } : {}),
-              }).toString()}`}
-            >
-              Download CSV
-            </a>
+            {adminUi ? (
+              <a
+                className="btn secondary"
+                href={`/api/lists/export?${new URLSearchParams({
+                  ...(view === "attempts" ? { view: "attempts" } : {}),
+                  ...(view === "status" && activeStatus ? { status: activeStatus } : {}),
+                  ...(activeAttemptBucket ? { attempts: activeAttemptBucket } : {}),
+                  ...(sort !== "attempts" ? { sort } : {}),
+                  ...(fromYmd ? { from: fromYmd } : {}),
+                  ...(toYmd ? { to: toYmd } : {}),
+                  ...(searchQuery ? { q: searchQuery } : {}),
+                }).toString()}`}
+              >
+                Download CSV
+              </a>
+            ) : null}
           </div>
           <QueueTable
             queue={queue}
