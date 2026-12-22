@@ -31,7 +31,8 @@ Accounts created later by an admin must change their password on first sign-in.
 - **Login** with username/password (bcrypt) and HTTP-only session cookie
 - **Agent lists**: tabs for assigned status lists → queue → lead detail + attempt form
 - **Admin**: create/disable agents, assign lists, add/remove statuses, sync
-- **Attempts**: NG, Cancelled, Recovered, Callback, No Answer, No Answer Voicemail, DNC + notes; auto-stamps timestamp + agent display name
+- **Attempts**: NG, Cancelled, Recovered, Callback, No Answer, No Answer Voicemail, Busy tone, Service not available, DNC, Not interested, Already did project + notes; auto-stamps timestamp + agent display name
+- **Admin agent view**: signed-in admins can switch the top bar to agent view (same login) and switch back
 - **Hide rules**: latest attempt Recovered or DNC removes the prospect from all lists; sheet DNC / status DNC never shown
 - **History anchor**: cluster by Prospect ID (fallback phone); active row = newest Appointment Date else DATE; older rows display-only
 

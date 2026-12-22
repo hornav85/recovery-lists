@@ -1,6 +1,7 @@
 import { parseAttemptBucket, bucketLabel } from "@/lib/attempts";
 import { AuthError, requireUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
+import { adminUiEnabled } from "@/lib/view-mode-server";
 import {
   getAssignedAttemptBuckets,
   getAssignedStatuses,
@@ -23,7 +24,7 @@ export async function GET(req: Request) {
     const to = url.searchParams.get("to");
     const fromYmd = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : null;
     const toYmd = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : null;
-    const searchQuery = user.role === "admin" ? (url.searchParams.get("q") || "").trim() : "";
+    const searchQuery = (await adminUiEnabled(user)) ? (url.searchParams.get("q") || "").trim() : "";
 
     const assigned = await getAssignedStatuses(user.id, user.role);
     const attemptBuckets = await getAssignedAttemptBuckets(user.id, user.role);

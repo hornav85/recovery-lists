@@ -5,6 +5,7 @@ import { PhoneLink } from "@/components/PhoneLink";
 import { AttemptForm } from "@/components/AttemptForm";
 import { getSessionUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
+import { isAgentView } from "@/lib/view-mode-server";
 import {
   agentCanAccessLead,
   agentIsAssignedLead,
@@ -198,6 +199,7 @@ export default async function LeadPage({
   const user = await getSessionUser();
   if (!user) redirect("/login");
   await ensureFixtureLeads();
+  const agentView = user.role === "admin" && (await isAgentView());
 
   const { id } = await params;
   const sp = await searchParams;
@@ -228,7 +230,7 @@ export default async function LeadPage({
   const assignedToMe = await agentIsAssignedLead(user, active.id);
 
   return (
-    <AppShell user={user}>
+    <AppShell user={user} agentView={agentView}>
       <p>
         <Link href={backHref}>← Back to lists</Link>
       </p>

@@ -93,6 +93,11 @@ textarea {
   padding: 0.25rem 0.4rem;
 }
 
+.nav .view-toggle {
+  font-size: 0.85rem;
+  padding: 0.3rem 0.65rem;
+}
+
 .nav a:hover,
 .nav button.linkish:hover {
   color: var(--text);

@@ -9,6 +9,7 @@ import { ResultsCsvDownload } from "@/components/ResultsCsvDownload";
 import { ATTEMPT_BUCKETS, parseAttemptBucket, bucketLabel } from "@/lib/attempts";
 import { getSessionUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
+import { adminUiEnabled, isAgentView } from "@/lib/view-mode-server";
 import { getAllVisibleLeads } from "@/lib/leads";
 import {
   getAssignedManualLists,
@@ -178,19 +179,20 @@ export default async function AdditionalListsPage({
   const user = await getSessionUser();
   if (!user) redirect("/login");
   await ensureFixtureLeads();
+  const adminUi = await adminUiEnabled(user);
+  const agentView = user.role === "admin" && (await isAgentView());
 
   const lists = await getAssignedManualLists(user.id, user.role);
   // Admins can hand off any uploaded list even before it is assigned to an agent.
-  const allUploaded = user.role === "admin" ? await listManualLists() : [];
-  const exportChoices =
-    user.role === "admin"
-      ? allUploaded.map((list) => ({ value: String(list.id), label: list.name }))
-      : lists.map((list) => ({ value: String(list.id), label: list.name }));
+  const allUploaded = adminUi ? await listManualLists() : [];
+  const exportChoices = adminUi
+    ? allUploaded.map((list) => ({ value: String(list.id), label: list.name }))
+    : lists.map((list) => ({ value: String(list.id), label: list.name }));
   const sp = await searchParams;
   const requested = Number(sp.list);
   const active = lists.find((list) => list.id === requested) || lists[0] || null;
   const attemptFilter = parseAttemptBucket(sp.attempts);
-  const searchQuery = user.role === "admin" ? (sp.q || "").trim() : "";
+  const searchQuery = adminUi ? (sp.q || "").trim() : "";
   // Everyone can search all lists (find) for inbound calls off their assignment.
   const findQuery = (sp.find || "").trim();
   const full = active ? await getManualQueue(active.id) : { columns: [], queue: [] };
@@ -213,7 +215,7 @@ export default async function AdditionalListsPage({
   const todayView = todayCountsForQueue(filtered);
 
   return (
-    <AppShell user={user}>
+    <AppShell user={user} agentView={agentView}>
       <h1>Additional lists</h1>
       <p className="muted">
         Separate from the Database sync. Each uploaded file is its own list. Every saved outcome
@@ -318,12 +320,12 @@ export default async function AdditionalListsPage({
           )}
         </div>
       ) : null}
-      {user.role === "admin" ? <AdditionalListManager lists={allUploaded} /> : null}
+      {adminUi ? <AdditionalListManager lists={allUploaded} /> : null}
 
       {lists.length === 0 ? (
         <div className="card">
           <p className="muted" style={{ margin: 0 }}>
-            {user.role === "admin"
+            {adminUi
               ? "Upload a list above, then assign agents on Users."
               : "No additional lists assigned. Ask an admin to assign you."}
           </p>
@@ -404,7 +406,7 @@ export default async function AdditionalListsPage({
                   ({filtered.length})
                 </span>
               </h2>
-              {user.role === "admin" ? (
+              {adminUi ? (
                 <AdminLeadSearch
                   hrefBase="/additional-lists"
                   query={searchQuery}

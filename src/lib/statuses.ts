@@ -100,6 +100,8 @@ export const ATTEMPT_OUTCOMES = [
   "Callback",
   "No Answer",
   "No Answer Voicemail",
+  "Busy tone",
+  "Service not available",
   "DNC",
   "Not interested",
   "Already did project",

@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import type { PublicUser } from "@/lib/db";
+import { adminSessionAllowed } from "@/lib/view-mode";
 
 type StatusRow = { id: number; name: string; active: number; created_at: string };
 
@@ -22,7 +23,7 @@ export default function AdminStatusesPage() {
       return;
     }
     const meData = await meRes.json();
-    if (meData.user.role !== "admin") {
+    if (!adminSessionAllowed(meData)) {
       router.push("/lists");
       return;
     }

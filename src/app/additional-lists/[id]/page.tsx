@@ -5,6 +5,7 @@ import { AttemptForm } from "@/components/AttemptForm";
 import { PhoneLink } from "@/components/PhoneLink";
 import { getSessionUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
+import { isAgentView } from "@/lib/view-mode-server";
 import {
   agentCanAccessManualRow,
   agentIsAssignedManualRow,
@@ -23,6 +24,7 @@ export default async function AdditionalListProspectPage({
   const user = await getSessionUser();
   if (!user) redirect("/login");
   await ensureFixtureLeads();
+  const agentView = user.role === "admin" && (await isAgentView());
 
   const { id } = await params;
   const sp = await searchParams;
@@ -43,7 +45,7 @@ export default async function AdditionalListProspectPage({
   const backHref = `/additional-lists?${back.toString()}`;
 
   return (
-    <AppShell user={user}>
+    <AppShell user={user} agentView={agentView}>
       <p>
         <Link href={backHref}>← Back to {list.name}</Link>
       </p>
