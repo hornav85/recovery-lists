@@ -104,6 +104,7 @@ export const ATTEMPT_OUTCOMES = [
   "Service not available",
   "Not a home owner",
   "Wrong number",
+  "Hang up",
   "DNC",
   "Not interested",
   "Already did project",
