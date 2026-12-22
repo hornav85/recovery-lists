@@ -8,6 +8,7 @@ import { PhoneLink } from "@/components/PhoneLink";
 import { ATTEMPT_BUCKETS, parseAttemptBucket, bucketLabel } from "@/lib/attempts";
 import { getSessionUser } from "@/lib/auth";
 import { ensureFixtureLeads } from "@/lib/db";
+import { adminUiEnabled, isAgentView } from "@/lib/view-mode-server";
 import {
   countByAttemptBucket,
   getAllVisibleLeads,
@@ -148,6 +149,8 @@ export default async function ListsPage({
   const user = await getSessionUser();
   if (!user) redirect("/login");
   await ensureFixtureLeads();
+  const adminUi = await adminUiEnabled(user);
+  const agentView = user.role === "admin" && (await isAgentView());
 
   const statuses = await getAssignedStatuses(user.id, user.role);
   const attemptBuckets = await getAssignedAttemptBuckets(user.id, user.role);
@@ -159,7 +162,7 @@ export default async function ListsPage({
   const toYmd = sp.to && /^\d{4}-\d{2}-\d{2}$/.test(sp.to) ? sp.to : "";
   // Admins can filter the open list (q). Everyone can search all lists (find)
   // so agents can log inbound calls for people not on their assigned queues.
-  const searchQuery = user.role === "admin" ? (sp.q || "").trim() : "";
+  const searchQuery = adminUi ? (sp.q || "").trim() : "";
   const findQuery = (sp.find || "").trim();
   const allMatches = findQuery
     ? filterQueueBySearch(await getAllVisibleLeads(), findQuery)
@@ -212,7 +215,7 @@ export default async function ListsPage({
   };
 
   return (
-    <AppShell user={user}>
+    <AppShell user={user} agentView={agentView}>
       <h1>Recovery lists</h1>
       <AdminLeadSearch
         query={findQuery}
@@ -274,7 +277,7 @@ export default async function ListsPage({
         <strong>Burned out</strong> = 6+ attempts before today.
       </p>
 
-      {statuses.length > 0 ? (
+      {adminUi && statuses.length > 0 ? (
         <div className="card" style={{ marginBottom: "0.85rem" }}>
           <h2 style={{ marginTop: 0, marginBottom: "0.35rem" }}>Hand off results</h2>
           <p className="muted" style={{ marginTop: 0, marginBottom: "0.65rem" }}>
@@ -465,7 +468,7 @@ export default async function ListsPage({
             </span>
           </h2>
 
-          {user.role === "admin" ? (
+          {adminUi ? (
             <AdminLeadSearch
               query={searchQuery}
               label="Search this list"
@@ -506,20 +509,22 @@ export default async function ListsPage({
                 : ""}
               {searchQuery ? ` · this list “${searchQuery}”` : ""}.
             </p>
-            <a
-              className="btn secondary"
-              href={`/api/lists/export?${new URLSearchParams({
-                ...(view === "attempts" ? { view: "attempts" } : {}),
-                ...(view === "status" && activeStatus ? { status: activeStatus } : {}),
-                ...(activeAttemptBucket ? { attempts: activeAttemptBucket } : {}),
-                ...(sort !== "attempts" ? { sort } : {}),
-                ...(fromYmd ? { from: fromYmd } : {}),
-                ...(toYmd ? { to: toYmd } : {}),
-                ...(searchQuery ? { q: searchQuery } : {}),
-              }).toString()}`}
-            >
-              Download CSV
-            </a>
+            {adminUi ? (
+              <a
+                className="btn secondary"
+                href={`/api/lists/export?${new URLSearchParams({
+                  ...(view === "attempts" ? { view: "attempts" } : {}),
+                  ...(view === "status" && activeStatus ? { status: activeStatus } : {}),
+                  ...(activeAttemptBucket ? { attempts: activeAttemptBucket } : {}),
+                  ...(sort !== "attempts" ? { sort } : {}),
+                  ...(fromYmd ? { from: fromYmd } : {}),
+                  ...(toYmd ? { to: toYmd } : {}),
+                  ...(searchQuery ? { q: searchQuery } : {}),
+                }).toString()}`}
+              >
+                Download CSV
+              </a>
+            ) : null}
           </div>
           <QueueTable
             queue={queue}

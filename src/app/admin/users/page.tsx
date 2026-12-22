@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import type { PublicUser } from "@/lib/db";
+import { adminSessionAllowed } from "@/lib/view-mode";
 
 type Status = { id: number; name: string; active: number };
 type AttemptBucket = { id: string; label: string };
@@ -125,7 +126,7 @@ export default function AdminUsersPage() {
       return;
     }
     const meData = await meRes.json();
-    if (meData.user.role !== "admin") {
+    if (!adminSessionAllowed(meData)) {
       router.push("/lists");
       return;
     }

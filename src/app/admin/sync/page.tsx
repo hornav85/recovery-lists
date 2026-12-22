@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import type { PublicUser } from "@/lib/db";
+import { adminSessionAllowed } from "@/lib/view-mode";
 
 type SyncMeta = {
   lastSyncAt: string | null;
@@ -37,7 +38,7 @@ export default function AdminSyncPage() {
       return;
     }
     const meData = await meRes.json();
-    if (meData.user.role !== "admin") {
+    if (!adminSessionAllowed(meData)) {
       router.push("/lists");
       return;
     }

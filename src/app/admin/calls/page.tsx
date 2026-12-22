@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import type { PublicUser } from "@/lib/db";
 import { ATTEMPT_OUTCOMES } from "@/lib/statuses";
+import { adminSessionAllowed } from "@/lib/view-mode";
 
 type CallRow = {
   attemptId: number;
@@ -98,7 +99,7 @@ function CallLog() {
         return;
       }
       const meData = await meRes.json();
-      if (meData.user.role !== "admin") {
+      if (!adminSessionAllowed(meData)) {
         router.push("/lists");
         return;
       }
